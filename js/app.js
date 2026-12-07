@@ -7,7 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
-const APP_VER = '2026.12.07d';
+const APP_VER = '2026.12.07e';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
@@ -483,27 +483,42 @@ function krStep(s) {
   }
   return road ? `${t} · ${road}` : t;
 }
-async function osrm(profile, o, d, alt) {
+// 통행료 구간: 유료도로(toll) 표시가 있거나, 고속도로(motorway) 중 이름이 '…고속도로'인 길(도시고속도로 제외)
+const isToll = s => {
+  const cl = new Set((s.intersections || []).flatMap(x => x.classes || [])), nm = `${s.name || ''} ${s.ref || ''}`;
+  return cl.has('toll') || (cl.has('motorway') && /고속도로/.test(nm) && !/도시고속/.test(nm));
+};
+// 통행료 추정(1종 승용차, 한국도로공사 폐쇄식): 유료 구간마다 기본 900원 + km당 44.3원, 100원 단위
+const tollFee = (m, seg) => seg ? Math.round((seg * 900 + m / 1000 * 44.3) / 100) * 100 : 0;
+async function osrm(profile, o, d, alt, exclude) {
   const base = profile === 'car' ? 'https://router.project-osrm.org/route/v1/driving/' : 'https://routing.openstreetmap.de/routed-foot/route/v1/driving/';
-  const j = await getJSON(`${base}${o.lng},${o.lat};${d.lng},${d.lat}?overview=full&geometries=geojson&steps=true${alt ? '&alternatives=3' : ''}`);
+  const j = await getJSON(`${base}${o.lng},${o.lat};${d.lng},${d.lat}?overview=full&geometries=geojson&steps=true${alt ? '&alternatives=3' : ''}${exclude ? '&exclude=' + exclude : ''}`);
   if (j.code !== 'Ok' || !j.routes?.length) throw new Error('경로 서버가 경로를 찾지 못했습니다');
   return j.routes.map(r => {
     const steps = r.legs[0].steps.map(s => ({ text: krStep(s), type: s.maneuver.type, mod: s.maneuver.modifier, distM: s.distance,
       lat: s.maneuver.location[1], lng: s.maneuver.location[0], road: s.name || s.ref || '' }));
     const roads = {};
     r.legs[0].steps.forEach(s => { const n = s.name || s.ref; if (n) roads[n] = (roads[n] || 0) + s.distance; });
-    return { geom: r.geometry.coordinates.map(([x, y]) => [y, x]), distM: r.distance, sec: r.duration, steps,
+    // 분기점 연결로처럼 2km 안쪽으로 끊긴 유료 구간은 한 번 이용으로 봄(기본요금 한 번)
+    let tollM = 0, seg = 0, gap = Infinity;
+    r.legs[0].steps.forEach(s => { if (isToll(s)) { tollM += s.distance; if (gap > 2000) seg++; gap = 0; } else gap += s.distance; });
+    return { geom: r.geometry.coordinates.map(([x, y]) => [y, x]), distM: r.distance, sec: r.duration, steps, tollM, toll: tollFee(tollM, seg),
       roads: Object.entries(roads).sort((a, b) => b[1] - a[1]).slice(0, 2).map(e => e[0]) };
   });
 }
 const fuelCost = m => Math.round(m / 1000 / (+S.kmpl || 12) * (+S.fuel || 1700) / 10) * 10;
 async function carRoutes(o, d) {
   try {
-    return (await osrm('car', o, d, true)).map(r => ({ mode: 'car', source: 'osrm', time: Math.round(r.sec / 60), distM: r.distM, cost: fuelCost(r.distM),
-      walkM: 0, geom: r.geom, steps: r.steps, roads: r.roads }));
+    // 보통 경로(대안 포함) + 유료도로를 피하는 경로를 함께 찾아 시간·비용(유류비+통행료)으로 비교
+    const [main, free] = await Promise.all([osrm('car', o, d, true), osrm('car', o, d, false, 'toll').catch(() => [])]);
+    const mk = (r, nf) => { const fuel = fuelCost(r.distM); return { mode: 'car', source: 'osrm', time: Math.round(r.sec / 60), distM: r.distM, fuel, toll: r.toll, tollKm: r.tollM / 1000,
+      cost: fuel + r.toll, free: nf, walkM: 0, geom: r.geom, steps: r.steps, roads: r.roads }; };
+    const out = main.map(r => mk(r)), f = free[0];
+    if (f && f.toll === 0 && out.some(r => r.toll > 0) && !out.some(r => r.toll === 0 && Math.abs(r.distM - f.distM) < 300)) out.push(mk(f, true));
+    return out;
   } catch (e) {
     const D = dist(o, d) * 1.35;
-    return [{ mode: 'car', source: 'estimate', time: Math.round(D / 1000 / 28 * 60) + 3, distM: D, cost: fuelCost(D), walkM: 0,
+    return [{ mode: 'car', source: 'estimate', time: Math.round(D / 1000 / 28 * 60) + 3, distM: D, cost: fuelCost(D), fuel: fuelCost(D), toll: null, walkM: 0,
       geom: [[o.lat, o.lng], [d.lat, d.lng]], steps: [], roads: [], err: e.message }];
   }
 }
@@ -532,7 +547,8 @@ function rank(rs) {
     r.badges = [];
     if (i === 0) r.badges.push(['추천', 1]);
     if (r.time === tmin) r.badges.push(['최단시간']);
-    if (out.length > 1 && cost(r) === minC) r.badges.push([r.mode === 'car' ? '최저 유류비' : '최저요금']);
+    if (out.length > 1 && cost(r) === minC) r.badges.push([r.mode === 'car' ? '최저비용' : '최저요금']);
+    if (r.free) r.badges.push(['무료도로']);
     if (out.length > 1 && r.mode === 'transit' && walk(r) === minW) r.badges.push(['최소도보']);
     if (r.mode === 'walk' && out.length > 1) r.badges.push(['걷기만']);
   });
@@ -987,7 +1003,7 @@ function pathHTML(r) {
   return `<div class="path">${out.join('<span class="ar">→</span>')}</div>`;
 }
 function metaHTML(r) {
-  if (r.mode === 'car') return `<div class="meta">${fmtDist(r.distM)} · 유류비 약 ${won(r.cost)} (통행료·주차비 제외)</div>`;
+  if (r.mode === 'car') return `<div class="meta">${fmtDist(r.distM)} · 유류비 약 ${won(r.fuel ?? r.cost)}${r.toll ? ` + 통행료 약 ${won(r.toll)} <small>(유료도로 ${Math.round(r.tollKm)}km)</small>` : r.toll === 0 ? ' · 통행료 없음' : ' · 통행료 미포함'}${r.free ? ' · 유료도로 피함' : ''}</div>`;
   if (r.mode === 'walk') return `<div class="meta">걷기만 · ${fmtDist(r.distM)} · 요금 없음</div>`;
   return `<div class="meta">도보 ${fmtMin(r.walkMin || r.walkM / 70)} · ${fmtDist(r.walkM)} · ${r.transfers ? '환승 ' + r.transfers + '회' : '환승 없음'}</div>`;
 }
@@ -1016,7 +1032,7 @@ function notesHTML() {
   return st.notes.map(n => `<div class="note${n.err ? ' err' : ''}">${esc(n.text)}${n.demo ? ' <button data-act="settings">설정 열기</button>' : ''}</div>`).join('');
 }
 function listHTML() {
-  const rule = st.mode === 'car' ? '빠른 순 · 같으면 유류비 순' : st.mode === 'walk' ? '도보 경로' : (+S.tol ? `빠른 순 · ${+S.tol}분 이내 차이는 요금 순` : '빠른 순 · 같으면 요금 순');
+  const rule = st.mode === 'car' ? '빠른 순 · 같으면 비용(유류비+통행료) 순' : st.mode === 'walk' ? '도보 경로' : (+S.tol ? `빠른 순 · ${+S.tol}분 이내 차이는 요금 순` : '빠른 순 · 같으면 요금 순');
   const body = st.routes.length ? st.routes.map(cardHTML).join('') : '<div class="state">경로가 없습니다. 출발지·도착지를 바꿔 보세요.</div>';
   const sv = findFav(st.d);
   return `<div class="lh"><h2>${esc(st.o.name)} → ${esc(st.d.name)}</h2>
@@ -1110,7 +1126,7 @@ function detailHTML(r) {
   if (r.mode !== 'transit') {
     const steps = r.steps.length ? `<ol class="steps">${r.steps.map(s => `<li><span class="ar">${arrowSVG(s)}</span><div><b>${esc(s.text)}</b>${s.type !== 'arrive' ? `<small>이후 ${fmtDist(s.distM)}</small>` : ''}</div></li>`).join('')}</ol>`
       : '<div class="note err">상세 회전 안내를 불러오지 못했습니다. 위의 내비 앱 버튼을 이용하세요.</div>';
-    return head + steps + (r.mode === 'car' ? '<p class="foot">경로: OpenStreetMap · OSRM. 실시간 교통·통행료는 반영되지 않습니다.</p>' : '');
+    return head + steps + (r.mode === 'car' ? '<p class="foot">경로: OpenStreetMap · OSRM. 통행료는 유료도로 거리로 계산한 추정치(1종 승용차·한국도로공사 요금 기준)로, 민자고속도로·하이패스 할인·출퇴근 할인은 다를 수 있습니다. 주차비와 실시간 교통은 반영되지 않습니다.</p>' : '');
   }
   const items = [`<li class="n start"><b>${esc(st.o.name)}</b><small>출발</small></li>`];
   r.legs.forEach((Lg, i) => items.push(Lg.type === 'walk' ? walkHTML(r, i) : rideHTML(Lg)));
