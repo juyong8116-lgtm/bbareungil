@@ -1147,7 +1147,7 @@ async function kakaoDiag() {
   const ok = await loadKakaoSDK();
   if (!ok) {
     log('✗ 카카오 SDK 실패: ' + kakaoWhy);
-    log('→ developers.kakao.com → 내 애플리케이션 → 이 키의 앱에서\n  ① 플랫폼 → Web → 사이트 도메인에 ' + location.origin + ' 등록\n  ② 카카오맵(지도/로컬) 사용 설정 ON' + (S.kakaojs ? '\n  ③ 설정의 JS 키 칸을 비우면 앱 기본 키를 씁니다' : ''));
+    log('→ developers.kakao.com → 상단 [앱] → 이 키의 앱에서\n  ① 앱 → 플랫폼 키 → JavaScript 키 → JavaScript SDK 도메인에 ' + location.origin + ' 등록 (제품 링크 관리 아님)\n  ② 카카오맵(지도/로컬) 사용 설정 ON' + (S.kakaojs ? '\n  ③ 설정의 JS 키 칸을 비우면 앱 기본 키를 씁니다' : ''));
     $('#kakaoTest').disabled = false; return;
   }
   log('✓ 카카오 SDK 불러옴');
