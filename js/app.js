@@ -9,6 +9,8 @@ const store = {
 };
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
+// 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
+const kakaoKey = () => S.kakaojs || window.BG_CONFIG?.kakaoJsKey || '';
 // 예전 버전(v1)에 넣어 둔 ODsay·카카오 JavaScript 키가 있으면 한 번 가져옴 (같은 주소에서만 보임)
 {
   let v1 = null;
@@ -94,12 +96,12 @@ const rankAddrs = L => L.sort((a, b) => (b.exact - a.exact) || (a.d - b.d)).slic
 const normAddr = q => q.replace(/(\d+)\s*번지?(?!길)/g, '$1').replace(/\s+/g, ' ').trim();
 let kakaoSDK = null;
 function loadKakaoSDK() {
-  if (!S.kakaojs) return Promise.resolve(false);
+  if (!kakaoKey()) return Promise.resolve(false);
   if (window.kakao?.maps?.services) return Promise.resolve(true);
   if (kakaoSDK) return kakaoSDK;
   kakaoSDK = new Promise(res => {
     const sc = document.createElement('script'), t = setTimeout(() => res(false), 10000);
-    sc.src = 'https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&libraries=services&appkey=' + encodeURIComponent(S.kakaojs);
+    sc.src = 'https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&libraries=services&appkey=' + encodeURIComponent(kakaoKey());
     sc.onload = () => { try { kakao.maps.load(() => { clearTimeout(t); res(!!window.kakao?.maps?.services); }); } catch { res(false); } };
     sc.onerror = () => { clearTimeout(t); res(false); };
     document.head.appendChild(sc);
@@ -155,7 +157,7 @@ const dedupePlaces = L => { const seen = new Set(); return L.filter(p => { const
 // 검색 순서: 카카오(JS 키) → 카카오(REST 키) → OpenStreetMap. src: 실제로 쓴 검색, kakaoErr: 카카오 키가 있는데 실패
 async function searchPlaces(q, page = 1, sort = 'acc') {
   const tries = [];
-  if (S.kakaojs) tries.push(['kakao', kakaoSdkSearch]);
+  if (kakaoKey()) tries.push(['kakao', kakaoSdkSearch]);
   if (S.kakao) tries.push(['kakao', kakaoSearch]);
   tries.push(['osm', photonPaged]);
   let r = { list: [], more: false }, src = 'none', kakaoErr = false;
@@ -167,7 +169,7 @@ async function searchPlaces(q, page = 1, sort = 'acc') {
 }
 async function reverseName(lat, lng) {
   try {
-    if (S.kakaojs && await loadKakaoSDK()) {
+    if (kakaoKey() && await loadKakaoSDK()) {
       const r = await new Promise(res => new kakao.maps.services.Geocoder().coord2Address(lng, lat, (d, s) => res(s === kakao.maps.services.Status.OK ? d[0] : null)));
       if (r) return r.road_address?.address_name || r.address?.address_name;
     }

@@ -1,6 +1,6 @@
 /* 앱 화면은 오프라인에서도 열리도록 캐시, 경로·지도 API는 항상 네트워크 사용 */
-const CACHE = 'bareungil-v7';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/data.js', 'js/doors.js', 'vendor/leaflet/leaflet.js',
+const CACHE = 'bareungil-v8';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/config.js', 'js/data.js', 'js/doors.js', 'vendor/leaflet/leaflet.js',
   'vendor/leaflet/leaflet.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
