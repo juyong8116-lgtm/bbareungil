@@ -7,7 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
-const APP_VER = '2026.12.07i';
+const APP_VER = '2026.12.07j';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
@@ -979,20 +979,21 @@ async function search() {
   st.sel = st.routes[0] || null;
   renderSheet(); drawRoute(st.sel, true);
   if (st.mode === 'transit') enrichWalks(st.routes, seq);
+  if (st.mode === 'transit' && notes.some(n => n.links)) openKakaoTransit(o, d);
 }
 async function transitRoutes(o, d, notes) {
   if (!odsayKey()) { notes.push({ demo: 1, text: '데모 경로입니다. 노선·요금은 실제와 다릅니다. 설정에 ODsay API 키를 넣으면 실제 버스·지하철 경로로 안내합니다.' }); return demoRoutes(o, d); }
   if (dist(o, d) < 700) { notes.push({ text: '출발지와 도착지가 가까워(약 700m 이내) 대중교통 경로가 없습니다. 도보 경로를 확인하세요.' }); return []; }
   try {
     const rs = await odsayRoutes(o, d);
-    if (odUse() >= OD_FREE - 5) notes.push({ err: odUse() >= OD_FREE, text: `오늘 이 휴대폰에서 ODsay를 ${odUse()}건 썼습니다(무료 하루 ${OD_FREE}건). 넘으면 내일 0시까지 카카오맵·네이버지도 버튼으로 안내합니다. 같은 구간 재검색은 저장된 결과를 써서 세지 않습니다.` });
+    if (odUse() >= OD_FREE - 5) notes.push({ err: odUse() >= OD_FREE, text: `오늘 이 휴대폰에서 ODsay를 ${odUse()}건 썼습니다(무료 하루 ${OD_FREE}건). 넘으면 내일 0시까지 카카오맵 대중교통 길찾기로 바로 연결합니다. 같은 구간 재검색은 저장된 결과를 써서 세지 않습니다.` });
     if (rs.some(r => r.inter)) notes.push({ text: '기차·고속·시외버스는 터미널·역에서 기다리는 시간을 10분(항공 60분)으로 넣었습니다. 시간표에 따라 더 기다릴 수 있으니 상세 화면에서 시간표를 확인하세요. 택시 구간 요금은 대략입니다.' });
     return rs;
   }
   catch (e) {
     if (e.known) { notes.push({ text: e.message }); return []; }
     if (e.quota) {
-      notes.push({ err: 1, links: 1, text: `오늘 ODsay 무료 사용량(하루 ${OD_FREE}건)을 다 썼습니다. 내일 0시 이후에 다시 실제 경로가 나옵니다. 지금은 아래 버튼으로 카카오맵·네이버지도 대중교통 길찾기를 이용하세요.` });
+      notes.push({ err: 1, links: 1, text: `오늘 ODsay 무료 사용량(하루 ${OD_FREE}건)을 다 썼습니다. 내일 0시 이후에 다시 실제 경로가 나옵니다. 카카오맵 대중교통 길찾기로 연결합니다. 열리지 않으면 아래 버튼을 누르세요.` });
       return [];
     }
     notes.push({ err: 1, demo: 1, text: `실제 경로를 불러오지 못했습니다: ${e.message} 아래는 데모 경로입니다.` });
@@ -1106,6 +1107,15 @@ function rideHTML(Lg) {
       <ol class="stops">${Lg.stops.map(s => `<li>${esc(s.name)}</li>`).join('')}</ol></details></li>
     <li class="n" style="--c:${Lg.color}"><span class="tag off">하차</span><b>${esc(Lg.to.name)}</b>${alight}${zoom(Lg.to.exitPt || Lg.to)}</li>`;
 }
+const kakaoWebRoute = (o, d, mode) => `https://map.kakao.com/link/by/${mode === 'car' ? 'car' : mode === 'walk' ? 'walk' : 'traffic'}/${encodeURIComponent(o.name)},${o.lat},${o.lng}/${encodeURIComponent(d.name)},${d.lat},${d.lng}`;
+// ODsay 하루 무료 사용량을 다 쓰면 카카오맵 앱 대중교통 길찾기로 바로 넘김(앱이 없으면 남아 있는 버튼으로)
+function openKakaoTransit(o, d) {
+  toast('오늘 ODsay 무료 사용량을 다 써서 카카오맵 대중교통 길찾기로 연결합니다', 4000);
+  setTimeout(() => {
+    location.href = `kakaomap://route?sp=${o.lat},${o.lng}&ep=${d.lat},${d.lng}&by=PUBLICTRANSIT`;
+    setTimeout(() => { if (!document.hidden) toast("카카오맵 앱이 열리지 않으면 아래 '카카오맵 웹' 버튼을 누르세요", 5000); }, 2500);
+  }, 700);
+}
 function extLinks(r) {
   const o = st.o, d = st.d, dn = encodeURIComponent(d.name), on = encodeURIComponent(o.name), app = encodeURIComponent(location.hostname || 'bareungil');
   const by = r.mode === 'car' ? 'CAR' : r.mode === 'walk' ? 'FOOT' : 'PUBLICTRANSIT';
@@ -1113,7 +1123,7 @@ function extLinks(r) {
   const links = [[`kakaomap://route?sp=${o.lat},${o.lng}&ep=${d.lat},${d.lng}&by=${by}`, '카카오맵 앱'],
     [`nmap://route/${nv}?slat=${o.lat}&slng=${o.lng}&sname=${on}&dlat=${d.lat}&dlng=${d.lng}&dname=${dn}&appname=${app}`, '네이버지도 앱']];
   if (r.mode === 'car') links.push([`tmap://route?goalname=${dn}&goalx=${d.lng}&goaly=${d.lat}&rGoName=${dn}&rGoX=${d.lng}&rGoY=${d.lat}`, '티맵 앱']);
-  links.push([`https://map.kakao.com/link/to/${dn},${d.lat},${d.lng}`, '카카오맵 웹']);
+  links.push([kakaoWebRoute(o, d, r.mode), '카카오맵 웹']);
   return `<div class="ext">${links.map(([h, t]) => `<a class="ghost" href="${esc(h)}" target="_blank" rel="noopener">${t}</a>`).join('')}</div>`;
 }
 const arrowSVG = (s, c = 'currentColor') => {
