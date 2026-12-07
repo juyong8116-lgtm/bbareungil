@@ -85,8 +85,10 @@
     <h2>설정</h2>
     <label>ODsay API 키 <small>실제 버스·지하철 노선과 요금 검색 (lab.odsay.com, Web 키)</small>
       <input name="odsay" autocomplete="off" spellcheck="false" placeholder="없으면 데모 경로로 표시"></label>
-    <label>카카오 REST API 키 <small>선택 · 국내 장소 검색 정확도 향상 (developers.kakao.com)</small>
-      <input name="kakao" autocomplete="off" spellcheck="false" placeholder="없으면 OpenStreetMap 검색 사용"></label>
+    <label>카카오 JavaScript 키 <small>가게·회사 이름(상호)으로 장소 검색. developers.kakao.com → 내 애플리케이션 → 앱 키. 같은 앱의 [플랫폼 → Web → 사이트 도메인]에 <b id="originTxt"></b> 등록</small>
+      <input name="kakaojs" autocomplete="off" spellcheck="false" placeholder="없으면 역·주요 장소 위주로만 검색"></label>
+    <label>카카오 REST API 키 <small>선택 · JavaScript 키 대신 써도 됩니다</small>
+      <input name="kakao" autocomplete="off" spellcheck="false" placeholder="비워 두어도 됩니다"></label>
     <div class="two">
       <label>연비 (km/L)<input name="kmpl" type="number" min="3" max="40" step="0.5" inputmode="decimal"></label>
       <label>유가 (원/L)<input name="fuel" type="number" min="500" max="4000" step="10" inputmode="numeric"></label>
