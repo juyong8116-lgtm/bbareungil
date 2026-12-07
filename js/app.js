@@ -80,7 +80,18 @@ const catOf = x => { const c = (x.category_name || '').split(' > ').filter(Boole
 // 카카오 장소 결과 → 앱 장소 (sub: 목록에만 보이는 업종·거리)
 const kakaoDoc = x => ({ name: x.place_name, lat: +x.y, lng: +x.x, addr: x.road_address_name || x.address_name || '',
   sub: [x.road_address_name || x.address_name, catOf(x), x.distance ? fmtDist(+x.distance) : ''].filter(Boolean).join(' · ') });
-const kakaoAddr = x => ({ name: x.address_name, lat: +x.y, lng: +x.x, addr: x.road_address?.address_name || x.address_name || '' });
+// 카카오 주소 결과 → 앱 장소. exact: 건물번호(번지)까지 일치, 아니면 도로·지역 전체만 일치
+function kakaoAddr(x, c) {
+  const ra = x.road_address, ja = x.address, exact = x.address_type === 'ROAD_ADDR' || x.address_type === 'REGION_ADDR';
+  const main = ra?.address_name || ja?.address_name || x.address_name, bld = ra?.building_name, p = { lat: +x.y, lng: +x.x };
+  return { name: bld ? `${main} (${bld})` : main, ...p, addr: main, exact, d: c ? dist(c, p) : 0,
+    sub: [exact ? (ra && ja ? '지번 ' + ja.address_name : '') : '건물번호까지 맞는 주소 없음 · 도로/지역 전체',
+      c ? fmtDist(dist(c, p)) : ''].filter(Boolean).join(' · ') };
+}
+// 건물번호까지 맞는 주소 먼저, 그다음 가까운 순, 10개
+const rankAddrs = L => L.sort((a, b) => (b.exact - a.exact) || (a.d - b.d)).slice(0, 10);
+// "110번" → "110" ("110번길"은 그대로), 겹친 띄어쓰기 정리
+const normAddr = q => q.replace(/(\d+)\s*번지?(?!길)/g, '$1').replace(/\s+/g, ' ').trim();
 let kakaoSDK = null;
 function loadKakaoSDK() {
   if (!S.kakaojs) return Promise.resolve(false);
@@ -97,7 +108,7 @@ function loadKakaoSDK() {
   return kakaoSDK;
 }
 // 주소처럼 보이는 검색어(예: 세종대로 110, 봉래동2가 122-1)는 주소 결과를 위로
-const looksAddr = q => /\d/.test(q) && /(로|길|동|가|리|번지)\s*\d|\d+\s*-\s*\d+/.test(q);
+const looksAddr = q => /\d/.test(q) && /(로|길|동|가|리|읍|면)\s*\d|\d+\s*-\s*\d+|\d+\s*번지?/.test(q);
 const addrFirst = (q, places, addrs) => looksAddr(q) ? [...addrs, ...places] : [...places, ...addrs];
 // 카카오 JavaScript 키: 상호 검색(한 번에 15개, 최대 3쪽) + 첫 쪽에서 주소 검색을 함께
 async function kakaoSdkSearch(q, page = 1, sort = 'acc') {
@@ -105,7 +116,13 @@ async function kakaoSdkSearch(q, page = 1, sort = 'acc') {
   const sv = kakao.maps.services, c = st.o || mapCenter();
   const kw = new Promise(res => new sv.Places().keywordSearch(q, (d, s, pg) => res([d, s, pg]),
     { location: new kakao.maps.LatLng(c.lat, c.lng), sort: sort === 'dist' ? sv.SortBy.DISTANCE : sv.SortBy.ACCURACY, size: 15, page }));
-  const ad = page > 1 ? Promise.resolve([]) : new Promise(res => new sv.Geocoder().addressSearch(q, (a, s) => res(s === sv.Status.OK ? a.slice(0, 5).map(kakaoAddr) : [])));
+  // 주소: 정확히 일치(EXACT) 먼저, 없으면 비슷한 주소(SIMILAR). 전국에서 30개 받아 가까운 순으로
+  const addrQ = (type) => new Promise(res => new sv.Geocoder().addressSearch(normAddr(q), (a, s) => res(s === sv.Status.OK ? a : []), { size: 30, analyze_type: type }));
+  const ad = page > 1 ? Promise.resolve([]) : (async () => {
+    let a = await addrQ(sv.AnalyzeType?.EXACT || 'exact');
+    if (!a.some(x => /ADDR$/.test(x.address_type))) a = [...a, ...await addrQ(sv.AnalyzeType?.SIMILAR || 'similar')];
+    return rankAddrs(dedupePlaces(a.map(x => kakaoAddr(x, c))));
+  })();
   const [[d, s1, pg], addrs] = await Promise.all([kw, ad]);
   if (s1 === sv.Status.ERROR && !addrs.length) throw new Error('카카오 검색 오류');
   const places = s1 === sv.Status.OK ? d.map(kakaoDoc) : [];
@@ -116,8 +133,13 @@ async function kakaoSearch(q, page = 1, sort = 'acc') {
   const c = st.o || mapCenter(), h = { headers: { Authorization: 'KakaoAK ' + S.kakao } }, eq = encodeURIComponent(q);
   const [j, a] = await Promise.all([
     getJSON(`https://dapi.kakao.com/v2/local/search/keyword.json?size=15&page=${page}&sort=${sort === 'dist' ? 'distance' : 'accuracy'}&query=${eq}&x=${c.lng}&y=${c.lat}`, h, 8000),
-    page > 1 ? Promise.resolve({ documents: [] }) : getJSON(`https://dapi.kakao.com/v2/local/search/address.json?size=5&query=${eq}`, h, 8000).catch(() => ({ documents: [] }))]);
-  return { list: addrFirst(q, (j.documents || []).map(kakaoDoc), (a.documents || []).map(kakaoAddr)), more: j.meta ? !j.meta.is_end : false };
+    page > 1 ? Promise.resolve([]) : (async () => {
+      const aq = t => getJSON(`https://dapi.kakao.com/v2/local/search/address.json?size=30&analyze_type=${t}&query=${encodeURIComponent(normAddr(q))}`, h, 8000).then(r => r.documents || []).catch(() => []);
+      let a = await aq('exact');
+      if (!a.some(x => /ADDR$/.test(x.address_type))) a = [...a, ...await aq('similar')];
+      return rankAddrs(dedupePlaces(a.map(x => kakaoAddr(x, c))));
+    })()]);
+  return { list: addrFirst(q, (j.documents || []).map(kakaoDoc), a), more: j.meta ? !j.meta.is_end : false };
 }
 async function photonSearch(q) {
   const c = mapCenter();
