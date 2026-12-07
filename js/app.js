@@ -96,24 +96,28 @@ function loadKakaoSDK() {
   kakaoSDK.then(ok => { if (!ok) kakaoSDK = null; });
   return kakaoSDK;
 }
-// 카카오 JavaScript 키: 상호·장소 검색, 결과가 없으면 주소 검색
-async function kakaoSdkSearch(q) {
+// 주소처럼 보이는 검색어(예: 세종대로 110, 봉래동2가 122-1)는 주소 결과를 위로
+const looksAddr = q => /\d/.test(q) && /(로|길|동|가|리|번지)\s*\d|\d+\s*-\s*\d+/.test(q);
+const addrFirst = (q, places, addrs) => looksAddr(q) ? [...addrs, ...places] : [...places, ...addrs];
+// 카카오 JavaScript 키: 상호 검색(한 번에 15개, 최대 3쪽) + 첫 쪽에서 주소 검색을 함께
+async function kakaoSdkSearch(q, page = 1, sort = 'acc') {
   if (!await loadKakaoSDK()) throw new Error('카카오 지도 SDK를 불러오지 못했습니다');
   const sv = kakao.maps.services, c = st.o || mapCenter();
-  const [d, s1] = await new Promise(res => new sv.Places().keywordSearch(q, (d, s) => res([d, s]),
-    { location: new kakao.maps.LatLng(c.lat, c.lng), sort: sv.SortBy.ACCURACY, size: 10 }));
-  if (s1 === sv.Status.ERROR) throw new Error('카카오 검색 오류');
-  if (s1 === sv.Status.OK && d.length) return d.map(kakaoDoc);
-  const [a, s2] = await new Promise(res => new sv.Geocoder().addressSearch(q, (a, s) => res([a, s])));
-  return s2 === sv.Status.OK ? a.slice(0, 5).map(kakaoAddr) : [];
+  const kw = new Promise(res => new sv.Places().keywordSearch(q, (d, s, pg) => res([d, s, pg]),
+    { location: new kakao.maps.LatLng(c.lat, c.lng), sort: sort === 'dist' ? sv.SortBy.DISTANCE : sv.SortBy.ACCURACY, size: 15, page }));
+  const ad = page > 1 ? Promise.resolve([]) : new Promise(res => new sv.Geocoder().addressSearch(q, (a, s) => res(s === sv.Status.OK ? a.slice(0, 5).map(kakaoAddr) : [])));
+  const [[d, s1, pg], addrs] = await Promise.all([kw, ad]);
+  if (s1 === sv.Status.ERROR && !addrs.length) throw new Error('카카오 검색 오류');
+  const places = s1 === sv.Status.OK ? d.map(kakaoDoc) : [];
+  return { list: addrFirst(q, places, addrs), more: !!pg?.hasNextPage };
 }
-// 카카오 REST 키
-async function kakaoSearch(q) {
-  const c = st.o || mapCenter(), h = { headers: { Authorization: 'KakaoAK ' + S.kakao } };
-  const j = await getJSON(`https://dapi.kakao.com/v2/local/search/keyword.json?size=10&query=${encodeURIComponent(q)}&x=${c.lng}&y=${c.lat}`, h, 8000);
-  if (j.documents?.length) return j.documents.map(kakaoDoc);
-  const a = await getJSON(`https://dapi.kakao.com/v2/local/search/address.json?size=5&query=${encodeURIComponent(q)}`, h, 8000);
-  return (a.documents || []).map(kakaoAddr);
+// 카카오 REST 키 (같은 방식)
+async function kakaoSearch(q, page = 1, sort = 'acc') {
+  const c = st.o || mapCenter(), h = { headers: { Authorization: 'KakaoAK ' + S.kakao } }, eq = encodeURIComponent(q);
+  const [j, a] = await Promise.all([
+    getJSON(`https://dapi.kakao.com/v2/local/search/keyword.json?size=15&page=${page}&sort=${sort === 'dist' ? 'distance' : 'accuracy'}&query=${eq}&x=${c.lng}&y=${c.lat}`, h, 8000),
+    page > 1 ? Promise.resolve({ documents: [] }) : getJSON(`https://dapi.kakao.com/v2/local/search/address.json?size=5&query=${eq}`, h, 8000).catch(() => ({ documents: [] }))]);
+  return { list: addrFirst(q, (j.documents || []).map(kakaoDoc), (a.documents || []).map(kakaoAddr)), more: j.meta ? !j.meta.is_end : false };
 }
 async function photonSearch(q) {
   const c = mapCenter();
@@ -124,23 +128,20 @@ async function photonSearch(q) {
     return { name: p.name || addr || q, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], addr };
   });
 }
+const photonPaged = async (q, page) => ({ list: page > 1 ? [] : await photonSearch(q), more: false });
+const dedupePlaces = L => { const seen = new Set(); return L.filter(p => { const k = p.name + Math.round(p.lat * 2000) + Math.round(p.lng * 2000); return !seen.has(k) && seen.add(k); }); };
 // 검색 순서: 카카오(JS 키) → 카카오(REST 키) → OpenStreetMap. src: 실제로 쓴 검색, kakaoErr: 카카오 키가 있는데 실패
-async function searchPlaces(q) {
+async function searchPlaces(q, page = 1, sort = 'acc') {
   const tries = [];
   if (S.kakaojs) tries.push(['kakao', kakaoSdkSearch]);
   if (S.kakao) tries.push(['kakao', kakaoSearch]);
-  tries.push(['osm', photonSearch]);
-  let remote = [], src = 'none', kakaoErr = false;
+  tries.push(['osm', photonPaged]);
+  let r = { list: [], more: false }, src = 'none', kakaoErr = false;
   for (const [name, fn] of tries) {
-    try { remote = await fn(q); src = name; break; }
+    try { r = await fn(q, page, sort); src = name; break; }
     catch { if (name === 'kakao') kakaoErr = true; }
   }
-  const seen = new Set(), list = [];
-  for (const p of [...localPlaces(q), ...remote]) {
-    const k = p.name + Math.round(p.lat * 1000) + Math.round(p.lng * 1000);
-    if (!seen.has(k)) { seen.add(k); list.push(p); }
-  }
-  return { list: list.slice(0, 10), src, kakaoErr };
+  return { list: page > 1 ? r.list : dedupePlaces([...localPlaces(q), ...r.list]), more: r.more, src, kakaoErr };
 }
 async function reverseName(lat, lng) {
   try {
@@ -550,11 +551,44 @@ function addRecent(p) {
   if (p.name === '현재 위치') return;
   store.set('recent', [p, ...recents().filter(x => x.name !== p.name)].slice(0, 6));
 }
+const SG = { q: '', w: null, page: 1, sort: store.get('sort', 'acc'), list: [], fm: [], src: '', kakaoErr: false, more: false };
+// 키보드가 올라와도 목록 끝까지 보이도록 보이는 화면 높이에 맞춤
+function fitSugg() {
+  const ul = $('#sugg'); if (ul.hidden) return;
+  const vv = window.visualViewport, bottom = vv ? vv.height + vv.offsetTop : innerHeight;
+  ul.style.maxHeight = Math.max(180, bottom - ul.getBoundingClientRect().top - 8) + 'px';
+}
+window.visualViewport?.addEventListener('resize', fitSugg);
+window.visualViewport?.addEventListener('scroll', fitSugg);
 function renderSugg(items) {
   suggItems = items;
   const ul = $('#sugg');
-  ul.innerHTML = items.map((it, i) => `<li><button type="button" data-i="${i}" class="${it.kind !== 'place' ? 'sys' : it.fav ? 'favi' : ''}" ${it.kind === 'info' ? 'disabled' : ''}><b>${esc(it.name)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</button></li>`).join('');
+  ul.innerHTML = items.map((it, i) => it.kind === 'sort'
+    ? `<li class="sortrow"><span>${SG.list.length}개${SG.more ? '+' : ''} 찾음</span>${[['acc', '정확도순'], ['dist', '가까운순']].map(([k, t]) => `<button type="button" data-sort="${k}" aria-pressed="${SG.sort === k}">${t}</button>`).join('')}</li>`
+    : `<li><button type="button" data-i="${i}" class="${it.kind !== 'place' ? 'sys' : it.fav ? 'favi' : ''}" ${it.kind === 'info' ? 'disabled' : ''}><b>${esc(it.name)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</button></li>`).join('');
   ul.hidden = !items.length;
+  fitSugg();
+}
+function drawSugg(loadingMore) {
+  const items = [];
+  if (SG.src === 'kakao' && SG.list.length) items.push({ kind: 'sort' });
+  items.push(...SG.fm, ...SG.list.map(p => ({ kind: 'place', p, name: p.name, sub: p.sub || p.addr })));
+  if (!SG.list.length && !SG.fm.length) items.push({ kind: 'info', name: '검색 결과가 없습니다', sub: '띄어쓰기를 바꾸거나 지점명을 빼고 검색해 보세요. 지도에서 직접 고를 수도 있어요' }, { kind: 'pick', name: '지도에서 선택' });
+  if (SG.more) items.push(loadingMore ? { kind: 'info', name: '더 불러오는 중…' } : { kind: 'more', name: '결과 더 보기', sub: `지금 ${SG.list.length}개 표시 중` });
+  if (SG.kakaoErr) items.push({ kind: 'settings', name: '카카오 검색이 되지 않았습니다', sub: '설정의 카카오 키와 카카오 개발자 사이트의 사이트 도메인 등록을 확인하세요' });
+  else if (SG.src !== 'kakao') items.push({ kind: 'settings', name: '가게·회사 이름이 안 나오나요?', sub: '설정에 카카오 JavaScript 키를 넣으면 상호로 찾을 수 있어요' });
+  const ul = $('#sugg'), keep = ul.scrollTop;
+  renderSugg(items);
+  if (loadingMore != null) ul.scrollTop = keep;
+}
+async function runPlaceSearch(append) {
+  const seq = ++suggSeq, { q, w } = SG;
+  if (append) drawSugg(true);
+  const r = await searchPlaces(q, SG.page, SG.sort);
+  if (seq !== suggSeq || activeW !== w || input(w).value.trim() !== q) return;
+  SG.list = append ? dedupePlaces([...SG.list, ...r.list]) : r.list;
+  Object.assign(SG, { src: r.src, kakaoErr: r.kakaoErr, more: r.more });
+  drawSugg(append ? false : undefined);
 }
 const favItems = L => L.map(f => ({ kind: 'place', p: f, fav: 1, name: `${f.label} · ${f.name}`, sub: f.addr || '자주 가는 곳' }));
 function baseItems() {
@@ -570,18 +604,12 @@ function onType(w) {
   const fq = q.replace(/\s/g, ''), fm = favItems(favs().filter(f => (f.label + f.name).replace(/\s/g, '').includes(fq)));
   const loc = [...fm, ...localPlaces(q).map(p => ({ kind: 'place', p, name: p.name, sub: p.addr }))];
   renderSugg([...loc, { kind: 'info', name: '검색 중…' }]);
-  const seq = ++suggSeq;
-  suggT = setTimeout(async () => {
-    const { list, src, kakaoErr } = await searchPlaces(q);
-    if (seq !== suggSeq || activeW !== w || input(w).value.trim() !== q) return;
-    const items = [...fm, ...list.map(p => ({ kind: 'place', p, name: p.name, sub: p.sub || p.addr }))];
-    if (!items.length) items.push({ kind: 'info', name: '검색 결과가 없습니다', sub: '다른 이름이나 주소로 검색하거나 지도에서 선택하세요' }, { kind: 'pick', name: '지도에서 선택' });
-    if (kakaoErr) items.push({ kind: 'settings', name: '카카오 검색이 되지 않았습니다', sub: '설정의 카카오 키와 카카오 개발자 사이트의 사이트 도메인 등록을 확인하세요' });
-    else if (src !== 'kakao') items.push({ kind: 'settings', name: '가게·회사 이름이 안 나오나요?', sub: '설정에 카카오 JavaScript 키를 넣으면 상호로 찾을 수 있어요' });
-    renderSugg(items);
-  }, 300);
+  Object.assign(SG, { q, w, page: 1, list: [], fm, src: '', more: false, kakaoErr: false });
+  ++suggSeq;
+  suggT = setTimeout(() => runPlaceSearch(false), 300);
 }
 function choose(it) {
+  if (it.kind === 'more') { SG.page++; runPlaceSearch(true); return; }
   const w = activeW || 'o', fp = st.favPick;
   $('#sugg').hidden = true;
   input(w).blur();
@@ -993,7 +1021,10 @@ for (const w of ['o', 'd']) {
   });
 }
 $('#sugg').addEventListener('pointerdown', e => e.preventDefault());
-$('#sugg').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (b) choose(suggItems[+b.dataset.i]); });
+$('#sugg').addEventListener('click', e => {
+  const so = e.target.closest('[data-sort]');
+  if (so) { SG.sort = so.dataset.sort; store.set('sort', SG.sort); SG.page = 1; runPlaceSearch(false); return; }
+  const b = e.target.closest('button[data-i]'); if (b) choose(suggItems[+b.dataset.i]); });
 document.querySelectorAll('[data-clear]').forEach(b => b.addEventListener('click', e => {
   e.preventDefault(); const w = b.dataset.clear; st[w] = null; store.set(w, null); input(w).value = ''; syncClear();
   st.routes = []; st.sel = null; renderSheet(); drawRoute(null, false); input(w).focus();
