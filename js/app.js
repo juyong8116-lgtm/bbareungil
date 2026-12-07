@@ -7,7 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
-const APP_VER = '2026.12.07e';
+const APP_VER = '2026.12.07g';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
