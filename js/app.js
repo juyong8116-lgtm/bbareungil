@@ -7,6 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
+const APP_VER = '2026.12.07';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
@@ -83,10 +84,10 @@ const catOf = x => { const c = (x.category_name || '').split(' > ').filter(Boole
 const kakaoDoc = x => ({ name: x.place_name, lat: +x.y, lng: +x.x, addr: x.road_address_name || x.address_name || '',
   sub: [x.road_address_name || x.address_name, catOf(x), x.distance ? fmtDist(+x.distance) : ''].filter(Boolean).join(' · ') });
 // 카카오 주소 결과 → 앱 장소. exact: 건물번호(번지)까지 일치, 아니면 도로·지역 전체만 일치
-function kakaoAddr(x, c) {
+function kakaoAddr(x, c, detail = '') {
   const ra = x.road_address, ja = x.address, exact = x.address_type === 'ROAD_ADDR' || x.address_type === 'REGION_ADDR';
   const main = ra?.address_name || ja?.address_name || x.address_name, bld = ra?.building_name, p = { lat: +x.y, lng: +x.x };
-  return { name: bld ? `${main} (${bld})` : main, ...p, addr: main, exact, d: c ? dist(c, p) : 0,
+  return { name: (bld ? `${main} (${bld})` : main) + (detail && exact ? ' ' + detail : ''), ...p, addr: main, exact, d: c ? dist(c, p) : 0,
     sub: [exact ? (ra && ja ? '지번 ' + ja.address_name : '') : '건물번호까지 맞는 주소 없음 · 도로/지역 전체',
       c ? fmtDist(dist(c, p)) : ''].filter(Boolean).join(' · ') };
 }
@@ -94,19 +95,31 @@ function kakaoAddr(x, c) {
 const rankAddrs = L => L.sort((a, b) => (b.exact - a.exact) || (a.d - b.d)).slice(0, 10);
 // "110번" → "110" ("110번길"은 그대로), 겹친 띄어쓰기 정리
 const normAddr = q => q.replace(/(\d+)\s*번지?(?!길)/g, '$1').replace(/\s+/g, ' ').trim();
-let kakaoSDK = null;
+// "테헤란로 152 3층", "역삼동 737-1, OO빌딩 201호" → 주소(건물번호까지) + 상세(층·호·건물명). 상세가 붙으면 카카오 주소 검색이 실패하므로 떼고 찾음
+function splitDetail(q) {
+  q = normAddr(q);
+  const m = q.match(/^(.*?(?:로|길)\s*\d+(?:-\d+)?)(?=[\s,]|$)[\s,]*(.*)$/) || q.match(/^(.*?(?:동|가|리)\s*(?:산\s*)?\d+(?:-\d+)?)(?=[\s,]|$)[\s,]*(.*)$/);
+  return m ? { base: m[1].trim(), detail: m[2].trim() } : { base: q, detail: '' };
+}
+// 실패하면 1분 동안은 다시 기다리지 않고 바로 다른 검색으로 넘어감. kakaoWhy: 실패 이유(설정 → 점검에 표시)
+let kakaoSDK = null, kakaoFailAt = 0, kakaoWhy = '';
 function loadKakaoSDK() {
-  if (!kakaoKey()) return Promise.resolve(false);
+  if (!kakaoKey()) { kakaoWhy = '카카오 JavaScript 키 없음'; return Promise.resolve(false); }
   if (window.kakao?.maps?.services) return Promise.resolve(true);
   if (kakaoSDK) return kakaoSDK;
+  if (Date.now() - kakaoFailAt < 60000) return Promise.resolve(false);
   kakaoSDK = new Promise(res => {
-    const sc = document.createElement('script'), t = setTimeout(() => res(false), 10000);
+    const fail = why => { kakaoWhy = why; res(false); };
+    const sc = document.createElement('script'), t = setTimeout(() => fail('응답 시간 초과(8초) · 인터넷 연결 확인'), 8000);
     sc.src = 'https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&libraries=services&appkey=' + encodeURIComponent(kakaoKey());
-    sc.onload = () => { try { kakao.maps.load(() => { clearTimeout(t); res(!!window.kakao?.maps?.services); }); } catch { res(false); } };
-    sc.onerror = () => { clearTimeout(t); res(false); };
+    sc.onload = () => {
+      try { kakao.maps.load(() => { clearTimeout(t); if (window.kakao?.maps?.services) res(true); else fail('검색 기능(services)을 불러오지 못함'); }); }
+      catch { clearTimeout(t); fail('키가 올바르지 않거나 이 주소(' + location.origin + ')가 카카오에 등록되지 않음'); }
+    };
+    sc.onerror = () => { clearTimeout(t); fail('카카오 지도 SDK를 받지 못함 · 키 또는 네트워크 확인'); };
     document.head.appendChild(sc);
   });
-  kakaoSDK.then(ok => { if (!ok) kakaoSDK = null; });
+  kakaoSDK.then(ok => { if (!ok) { kakaoSDK = null; kakaoFailAt = Date.now(); } });
   return kakaoSDK;
 }
 // 주소처럼 보이는 검색어(예: 세종대로 110, 봉래동2가 122-1)는 주소 결과를 위로
@@ -119,14 +132,15 @@ async function kakaoSdkSearch(q, page = 1, sort = 'acc') {
   const kw = new Promise(res => new sv.Places().keywordSearch(q, (d, s, pg) => res([d, s, pg]),
     { location: new kakao.maps.LatLng(c.lat, c.lng), sort: sort === 'dist' ? sv.SortBy.DISTANCE : sv.SortBy.ACCURACY, size: 15, page }));
   // 주소: 정확히 일치(EXACT) 먼저, 없으면 비슷한 주소(SIMILAR). 전국에서 30개 받아 가까운 순으로
-  const addrQ = (type) => new Promise(res => new sv.Geocoder().addressSearch(normAddr(q), (a, s) => res(s === sv.Status.OK ? a : []), { size: 30, analyze_type: type }));
+  const { base, detail } = splitDetail(q);
+  const addrQ = (type) => new Promise(res => new sv.Geocoder().addressSearch(base, (a, s) => res(s === sv.Status.OK ? a : []), { size: 30, analyze_type: type }));
   const ad = page > 1 ? Promise.resolve([]) : (async () => {
     let a = await addrQ(sv.AnalyzeType?.EXACT || 'exact');
     if (!a.some(x => /ADDR$/.test(x.address_type))) a = [...a, ...await addrQ(sv.AnalyzeType?.SIMILAR || 'similar')];
-    return rankAddrs(dedupePlaces(a.map(x => kakaoAddr(x, c))));
+    return rankAddrs(dedupePlaces(a.map(x => kakaoAddr(x, c, detail))));
   })();
   const [[d, s1, pg], addrs] = await Promise.all([kw, ad]);
-  if (s1 === sv.Status.ERROR && !addrs.length) throw new Error('카카오 검색 오류');
+  if (s1 === sv.Status.ERROR && !addrs.length) { kakaoWhy = '카카오 검색이 거부됨 · 사이트 도메인 등록 또는 카카오맵 사용 설정 확인'; throw new Error(kakaoWhy); }
   const places = s1 === sv.Status.OK ? d.map(kakaoDoc) : [];
   return { list: addrFirst(q, places, addrs), more: !!pg?.hasNextPage };
 }
@@ -136,10 +150,11 @@ async function kakaoSearch(q, page = 1, sort = 'acc') {
   const [j, a] = await Promise.all([
     getJSON(`https://dapi.kakao.com/v2/local/search/keyword.json?size=15&page=${page}&sort=${sort === 'dist' ? 'distance' : 'accuracy'}&query=${eq}&x=${c.lng}&y=${c.lat}`, h, 8000),
     page > 1 ? Promise.resolve([]) : (async () => {
-      const aq = t => getJSON(`https://dapi.kakao.com/v2/local/search/address.json?size=30&analyze_type=${t}&query=${encodeURIComponent(normAddr(q))}`, h, 8000).then(r => r.documents || []).catch(() => []);
+      const { base, detail } = splitDetail(q);
+      const aq = t => getJSON(`https://dapi.kakao.com/v2/local/search/address.json?size=30&analyze_type=${t}&query=${encodeURIComponent(base)}`, h, 8000).then(r => r.documents || []).catch(() => []);
       let a = await aq('exact');
       if (!a.some(x => /ADDR$/.test(x.address_type))) a = [...a, ...await aq('similar')];
-      return rankAddrs(dedupePlaces(a.map(x => kakaoAddr(x, c))));
+      return rankAddrs(dedupePlaces(a.map(x => kakaoAddr(x, c, detail))));
     })()]);
   return { list: addrFirst(q, (j.documents || []).map(kakaoDoc), a), more: j.meta ? !j.meta.is_end : false };
 }
@@ -152,7 +167,21 @@ async function photonSearch(q) {
     return { name: p.name || addr || q, lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], addr };
   });
 }
-const photonPaged = async (q, page) => ({ list: page > 1 ? [] : await photonSearch(q), more: false });
+async function nominatimSearch(q) {
+  const { base, detail } = splitDetail(q);
+  const j = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&countrycodes=kr&accept-language=ko&q=${encodeURIComponent(base)}`, {}, 8000);
+  return (j || []).map(r => {
+    const a = r.address || {}, hn = a.house_number;
+    const addr = [...new Set([a.province || a.state || a.city, a.city !== (a.province || a.state || a.city) ? a.city : '', a.borough || a.city_district || a.county || a.town, a.road, hn].filter(Boolean))].join(' ');
+    return { name: hn && a.road ? `${a.road} ${hn}${detail ? ' ' + detail : ''}` : (r.name || addr), lat: +r.lat, lng: +r.lon, addr, exact: !!hn,
+      sub: [addr, hn ? '' : '건물번호까지 맞는 주소 없음'].filter(Boolean).join(' · ') };
+  }).sort((a, b) => b.exact - a.exact);
+}
+const photonPaged = async (q, page) => {
+  if (page > 1) return { list: [], more: false };
+  const [ph, nm] = await Promise.all([photonSearch(q).catch(() => []), looksAddr(q) ? nominatimSearch(q).catch(() => []) : []]);
+  return { list: addrFirst(q, ph, nm), more: false };
+};
 const dedupePlaces = L => { const seen = new Set(); return L.filter(p => { const k = p.name + Math.round(p.lat * 2000) + Math.round(p.lng * 2000); return !seen.has(k) && seen.add(k); }); };
 // 검색 순서: 카카오(JS 키) → 카카오(REST 키) → OpenStreetMap. src: 실제로 쓴 검색, kakaoErr: 카카오 키가 있는데 실패
 async function searchPlaces(q, page = 1, sort = 'acc') {
@@ -396,7 +425,7 @@ function initMap() {
   L.control.attribution({ position: 'topright', prefix: false }).addTo(M);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(M);
   routeLayer = L.layerGroup().addTo(M); liveLayer = L.layerGroup().addTo(M); odLayer = L.layerGroup().addTo(M);
-  M.on('click', e => { if (st.pick) finishPick(e.latlng.lat, e.latlng.lng); });
+  M.on('click', e => { if (st.pick) finishPick(e.latlng.lat, e.latlng.lng); else if (!G.on && !KX.on && Date.now() - lastBlur > 500) mapExpand(true); });
   M.on('dragstart', () => { G.free = Date.now(); });
 }
 const pinIcon = (txt, color, big) => L.divIcon({ className: 'pin' + (big ? ' big' : ''), html: `<span style="--c:${color}">${esc(txt)}</span>`, iconSize: big ? [32, 32] : [26, 26], iconAnchor: big ? [16, 16] : [13, 13] });
@@ -422,6 +451,7 @@ function line(pts, color, weight, dash) {
   L.polyline(pts, { color, weight, opacity: .95, dashArray: dash, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
 }
 function drawRoute(r, fit) {
+  KX.r = r; if (KX.on) kDraw();
   if (!M) return;
   routeLayer.clearLayers(); drawOD();
   const pts = [];
@@ -444,6 +474,7 @@ function drawRoute(r, fit) {
 }
 // 내 위치: 파란 점 + 바라보는 방향 부채꼴 + GPS 정확도 원
 function showMe(p) {
+  KX.p = p; kMe();
   if (!M) return;
   if (!meMarker) meMarker = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: 'me-wrap', html: '<div class="me"><i class="cone"></i><span></span></div>', iconSize: [64, 64], iconAnchor: [32, 32] }), zIndexOffset: 1000, interactive: false }).addTo(M);
   else meMarker.setLatLng([p.lat, p.lng]);
@@ -508,6 +539,74 @@ function renderHeading() {
   $('#navDir').style.transform = `rotate(${h == null ? b : angDiff(h, b)}deg)`;
   $('#navDirTxt').textContent = `${G.targetName}: ${h == null ? compassName(b) : relName(angDiff(h, b))} · 직선 ${fmtDist(d)}`;
 }
+/* ---------------- 큰 지도 + 실시간 교통 (지도를 누르면 화면 가득 펼치고 카카오 교통정보 표시) */
+let lastBlur = 0;  // 검색창을 닫으려고 지도를 누른 경우에는 펼치지 않음
+const KX = { on: false, traffic: store.get('traffic', true), map: null, objs: [], me: null, r: null, p: null, timer: 0 };
+const kLL = p => new kakao.maps.LatLng(Array.isArray(p) ? p[0] : p.lat, Array.isArray(p) ? p[1] : p.lng);
+const kShown = () => KX.map && !$('#kmap').hidden;
+const kPin = (p, txt, color, big) => new kakao.maps.CustomOverlay({ position: kLL(p), xAnchor: .5, yAnchor: .5, zIndex: big ? 5 : 4,
+  content: `<div class="pin${big ? ' big' : ''}"><span style="--c:${color}">${esc(txt)}</span></div>` });
+function kDraw() {
+  if (!KX.map) return;
+  KX.objs.forEach(o => o.setMap(null)); KX.objs = [];
+  const add = o => { o.setMap(KX.map); KX.objs.push(o); };
+  // 경로는 옅은 넓은 띠로: 그 아래 도로의 교통 색(원활·서행·정체)이 그대로 보이게
+  const band = (pts, color, walk) => pts?.length > 1 && add(new kakao.maps.Polyline({ path: pts.map(kLL), strokeWeight: walk ? 5 : 16, strokeColor: color, strokeOpacity: walk ? .8 : .28, strokeStyle: walk ? 'shortdot' : 'solid' }));
+  const r = KX.r;
+  if (r?.mode === 'transit') {
+    r.legs.forEach(Lg => band(Lg.geom, Lg.type === 'walk' ? '#6b7280' : Lg.color, Lg.type === 'walk'));
+    r.legs.forEach(Lg => { if (Lg.type !== 'walk') { add(kPin(Lg.from, '승', Lg.color)); add(kPin(Lg.to, '하', Lg.color)); } });
+  } else if (r?.geom) band(r.geom, r.mode === 'car' ? '#1f6feb' : '#6b7280', r.mode === 'walk');
+  if (st.o) add(kPin(st.o, '출', '#14a05a', 1));
+  if (st.d) add(kPin(st.d, '도', '#e5312f', 1));
+  kMe();
+}
+function kMe() {
+  if (!KX.map || !KX.p) return;
+  if (!KX.me) KX.me = new kakao.maps.CustomOverlay({ position: kLL(KX.p), content: '<div class="kme"></div>', xAnchor: .5, yAnchor: .5, zIndex: 6 });
+  KX.me.setPosition(kLL(KX.p)); KX.me.setMap(KX.map);
+}
+function kStamp() { $('#tTime').textContent = clock(0) + ' 기준 · 새로 고침'; }
+function kRefresh() {
+  if (!kShown()) return;
+  const T = kakao.maps.MapTypeId.TRAFFIC; KX.map.removeOverlayMapTypeId(T); KX.map.addOverlayMapTypeId(T); kStamp();
+}
+async function kTraffic(on) {
+  KX.traffic = on; store.set('traffic', on);
+  $('#btnTraffic').setAttribute('aria-pressed', on); $('#tLegend').hidden = !on;
+  if (!on) { kHide(); return; }
+  $('#tTime').textContent = '교통정보 불러오는 중…';
+  const ok = await loadKakaoSDK();
+  if (!KX.on || !KX.traffic) return;
+  if (!ok) { $('#tTime').textContent = '교통정보 없음'; toast('실시간 교통정보를 불러오지 못했습니다. 설정 → 카카오 검색 점검으로 확인하세요', 5000); return; }
+  const el = $('#kmap'), c = M ? M.getCenter() : mapCenter(), lv = Math.min(14, Math.max(1, 20 - Math.round(M ? M.getZoom() : 12)));
+  el.hidden = false;
+  if (!KX.map) {
+    KX.map = new kakao.maps.Map(el, { center: kLL(c), level: lv });
+    KX.map.addOverlayMapTypeId(kakao.maps.MapTypeId.TRAFFIC);
+  } else { KX.map.relayout(); KX.map.setLevel(lv); KX.map.setCenter(kLL(c)); }
+  kDraw(); kStamp();
+  clearInterval(KX.timer); KX.timer = setInterval(kRefresh, 120000);  // 2분마다 새 교통정보
+}
+// 카카오 지도를 닫을 때 보던 위치·확대 수준을 기본 지도에 그대로 옮김
+function kHide() {
+  clearInterval(KX.timer);
+  if (kShown() && M) { const c = KX.map.getCenter(); M.setView([c.getLat(), c.getLng()], 20 - KX.map.getLevel(), { animate: false }); }
+  $('#kmap').hidden = true;
+}
+function mapExpand(on) {
+  if (on === KX.on) return;
+  KX.on = on;
+  document.body.classList.toggle('mapx', on); $('#mapBar').hidden = !on;
+  if (on) history.pushState({ mapx: 1 }, '');
+  else if (history.state?.mapx) history.back();
+  setTimeout(() => { if (M) M.invalidateSize(); syncFab(); if (kShown()) KX.map.relayout(); }, 30);
+  if (on) kTraffic(KX.traffic); else kHide();
+}
+addEventListener('popstate', () => { if (KX.on && !history.state?.mapx) mapExpand(false); });
+$('#mapClose').addEventListener('click', () => mapExpand(false));
+$('#btnTraffic').addEventListener('click', () => kTraffic(!KX.traffic));
+$('#tTime').addEventListener('click', kRefresh);
 function syncFab() { document.documentElement.style.setProperty('--sheet-px', overlap() + 'px'); }
 
 /* ---------------- 자주 가는 곳 (이 폰의 브라우저에 저장) */
@@ -595,12 +694,13 @@ function renderSugg(items) {
 }
 function drawSugg(loadingMore) {
   const items = [];
+  if (SG.kakaoErr) items.push({ kind: 'settings', name: '카카오 검색이 안 되어 OpenStreetMap으로 찾았습니다', sub: (kakaoWhy || '') + ' · 눌러서 점검하기' });
+  else if (SG.src !== 'kakao' && looksAddr(SG.q)) items.push({ kind: 'settings', name: '건물번호까지 찾으려면 카카오 검색이 필요합니다', sub: '설정에서 카카오 키를 확인하세요' });
   if (SG.src === 'kakao' && SG.list.length) items.push({ kind: 'sort' });
   items.push(...SG.fm, ...SG.list.map(p => ({ kind: 'place', p, name: p.name, sub: p.sub || p.addr })));
   if (!SG.list.length && !SG.fm.length) items.push({ kind: 'info', name: '검색 결과가 없습니다', sub: '띄어쓰기를 바꾸거나 지점명을 빼고 검색해 보세요. 지도에서 직접 고를 수도 있어요' }, { kind: 'pick', name: '지도에서 선택' });
   if (SG.more) items.push(loadingMore ? { kind: 'info', name: '더 불러오는 중…' } : { kind: 'more', name: '결과 더 보기', sub: `지금 ${SG.list.length}개 표시 중` });
-  if (SG.kakaoErr) items.push({ kind: 'settings', name: '카카오 검색이 되지 않았습니다', sub: '설정의 카카오 키와 카카오 개발자 사이트의 사이트 도메인 등록을 확인하세요' });
-  else if (SG.src !== 'kakao') items.push({ kind: 'settings', name: '가게·회사 이름이 안 나오나요?', sub: '설정에 카카오 JavaScript 키를 넣으면 상호로 찾을 수 있어요' });
+  if (!SG.kakaoErr && SG.src !== 'kakao' && !looksAddr(SG.q)) items.push({ kind: 'settings', name: '가게·회사 이름이 안 나오나요?', sub: '설정에 카카오 JavaScript 키를 넣으면 상호로 찾을 수 있어요' });
   const ul = $('#sugg'), keep = ul.scrollTop;
   renderSugg(items);
   if (loadingMore != null) ul.scrollTop = keep;
@@ -671,7 +771,7 @@ async function locate(w) {
   const r = await getHere();
   if (r.err) { toast(r.err, 4500); return; }
   showMe(r.p);
-  if (w) setPlace(w, r.p); else if (M) fitTo([[r.p.lat, r.p.lng]]);
+  if (w) setPlace(w, r.p); else if (kShown()) { KX.map.setLevel(3); KX.map.panTo(kLL(r.p)); } else if (M) fitTo([[r.p.lat, r.p.lng]]);
 }
 // 앱 시작: 출발지를 현재 위치로 (그 사이 사용자가 출발지를 직접 고르거나 입력 중이면 건드리지 않음)
 async function startHere() {
@@ -881,6 +981,7 @@ function prepTurns(r) {
   r.steps.forEach(s => { s.along = Math.max(prev, nearestOnLine(s, r.geom).along); prev = s.along; });
 }
 function startGuide(r) {
+  if (KX.on) mapExpand(false);
   Object.assign(H, { course: null, prev: null });
   if (r.mode !== 'car') startCompass();
   if (r.mode !== 'transit') prepTurns(r);
@@ -1017,7 +1118,7 @@ function advance(back) {
 function openSettings() {
   const f = $('#setForm');
   for (const k of Object.keys(DEF)) { const el = f.elements[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
-  $('#originTxt').textContent = location.origin;
+  $('#originTxt').textContent = location.origin; $('#appVer').textContent = APP_VER;
   $('#settings').hidden = false; f.elements.odsay.focus();
 }
 $('#setForm').addEventListener('submit', e => {
@@ -1032,13 +1133,44 @@ $('#setForm').addEventListener('submit', e => {
 $('#setClose').addEventListener('click', () => { $('#settings').hidden = true; });
 $('#settings').addEventListener('click', e => { if (e.target.id === 'settings') $('#settings').hidden = true; });
 $('#btnSet').addEventListener('click', openSettings);
+// 카카오 검색 점검: 키·도메인·주소 검색이 실제로 되는지 폰에서 바로 확인
+async function kakaoDiag() {
+  const out = $('#kakaoDiag'), lines = [], log = s => { lines.push(s); out.textContent = lines.join('\n'); };
+  out.hidden = false; $('#kakaoTest').disabled = true;
+  const f = $('#setForm'), typed = f.elements.kakaojs.value.trim(), k = kakaoKey();
+  const mask = x => x ? x.slice(0, 4) + '…' + x.slice(-4) : '없음';
+  log('앱 버전 ' + APP_VER + ' · 주소 ' + location.origin);
+  log('사용 중인 JS 키 ' + mask(k) + (S.kakaojs ? ' (설정에 넣은 키)' : ' (앱 기본 키)'));
+  if (typed !== S.kakaojs) log('※ 방금 입력한 키는 [저장] 후에 적용됩니다');
+  kakaoFailAt = 0;
+  if (!window.kakao?.maps?.services) kakaoSDK = null;
+  const ok = await loadKakaoSDK();
+  if (!ok) {
+    log('✗ 카카오 SDK 실패: ' + kakaoWhy);
+    log('→ developers.kakao.com → 내 애플리케이션 → 이 키의 앱에서\n  ① 플랫폼 → Web → 사이트 도메인에 ' + location.origin + ' 등록\n  ② 카카오맵(지도/로컬) 사용 설정 ON' + (S.kakaojs ? '\n  ③ 설정의 JS 키 칸을 비우면 앱 기본 키를 씁니다' : ''));
+    $('#kakaoTest').disabled = false; return;
+  }
+  log('✓ 카카오 SDK 불러옴');
+  const sv = kakao.maps.services, wait = p => Promise.race([p, new Promise(r => setTimeout(() => r([[], 'TIMEOUT']), 8000))]);
+  const [kd, ks] = await wait(new Promise(r => new sv.Places().keywordSearch('서울역', (d, s) => r([d, s]))));
+  log((ks === sv.Status.OK ? '✓' : '✗') + ' 상호 검색(서울역): ' + ks + ' ' + kd.length + '개');
+  const q = $('#diagQ').value.trim() || '세종대로 110', { base, detail } = splitDetail(q);
+  for (const t of ['EXACT', 'SIMILAR']) {
+    const [ad, as] = await wait(new Promise(r => new sv.Geocoder().addressSearch(base, (d, s) => r([d, s]), { size: 5, analyze_type: sv.AnalyzeType?.[t] || t.toLowerCase() })));
+    log((as === sv.Status.OK ? '✓' : as === sv.Status.ZERO_RESULT ? '–' : '✗') + ` 주소 검색 ${t}(${base}${detail ? ' / 상세: ' + detail : ''}): ${as} ${ad.length}개`);
+    ad.slice(0, 3).forEach(x => log('   · ' + (x.road_address?.address_name || x.address_name) + ' [' + x.address_type + ']' + (x.road_address?.building_name ? ' ' + x.road_address.building_name : '')));
+  }
+  if (ks === sv.Status.ERROR) log('→ 검색이 거부됨: 사이트 도메인 등록 또는 카카오맵 사용 설정을 확인하세요');
+  $('#kakaoTest').disabled = false;
+}
+$('#kakaoTest').addEventListener('click', kakaoDiag);
 
 /* ---------------- 이벤트 */
 for (const w of ['o', 'd']) {
   const el = input(w);
   el.addEventListener('focus', () => { activeW = w; el.select(); ++suggSeq; renderSugg(baseItems()); });
   el.addEventListener('input', () => onType(w));
-  el.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input('o') && document.activeElement !== input('d')) { $('#sugg').hidden = true; if (st.favPick) endFavPick(); if (st[w]) el.value = st[w].name; syncClear(); } }, 180));
+  el.addEventListener('blur', () => (lastBlur = Date.now(), setTimeout(() => { if (document.activeElement !== input('o') && document.activeElement !== input('d')) { $('#sugg').hidden = true; if (st.favPick) endFavPick(); if (st[w]) el.value = st[w].name; syncClear(); } }, 180)));
   el.addEventListener('keydown', e => {
     if (e.key === 'Enter') { const it = suggItems.find(x => x.kind === 'place'); if (it) choose(it); }
     if (e.key === 'Escape') el.blur();
@@ -1091,7 +1223,12 @@ $('#sheetBody').addEventListener('click', e => {
 $('#navEnd').addEventListener('click', () => { speechSynthesis?.cancel?.(); stopGuide(); });
 $('#navNext').addEventListener('click', () => advance(false));
 $('#navPrev').addEventListener('click', () => advance(true));
-$('#btnMe').addEventListener('click', () => { G.free = 0; if (G.on && G.last && M) M.setView([G.last.lat, G.last.lng], 17); else locate(null); });
+$('#btnMe').addEventListener('click', () => {
+  G.free = 0;
+  if (G.on && G.last && M) M.setView([G.last.lat, G.last.lng], 17);
+  else if (kShown() && KX.p) { KX.map.setLevel(3); KX.map.panTo(kLL(KX.p)); }
+  else locate(null);
+});
 $('#pickCancel').addEventListener('click', () => { st.pick = null; $('#pickBar').hidden = true; setSheet('mid'); });
 
 // 바텀시트 끌어올리기·내리기

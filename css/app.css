@@ -45,7 +45,7 @@ input{font:inherit;font-size:16px;color:inherit}
 /* ---------- 지도 */
 #main{position:relative;overflow:hidden;isolation:isolate;z-index:0}
 #pickBar[hidden]{display:none}
-#map{position:absolute;inset:0;background:light-dark(#e9ecef,#1a1d23)}
+#map{position:absolute;inset:0;z-index:0;background:light-dark(#e9ecef,#1a1d23)}
 :root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}}
 .leaflet-container{font:inherit}
@@ -243,3 +243,23 @@ body.nav .leaflet-top.leaflet-right{top:auto;bottom:0}
 #sugg .sortrow span{flex:1;font-size:13px;color:var(--sub)}
 #sugg .sortrow button{display:inline-flex;align-items:center;width:auto;min-height:36px;padding:0 12px;border-radius:999px;border:1.5px solid var(--line);font-size:13px;font-weight:600}
 #sugg .sortrow button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+/* ---------- 큰 지도 + 실시간 교통 */
+#kmap{position:absolute;inset:0;z-index:1;background:#e9ecef}
+#kmap[hidden],#mapBar[hidden],.tlg[hidden]{display:none}
+#mapBar{position:absolute;left:12px;right:12px;top:calc(12px + var(--safe-t));z-index:600;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}
+#mapBar>*{pointer-events:auto;box-shadow:0 4px 14px rgb(0 0 0/.22)}
+#mapBar>button{min-height:44px;border:0;border-radius:12px;background:var(--bg);color:var(--ink);font-weight:700;padding:0 14px}
+#btnTraffic[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tlg{display:flex;gap:10px;align-items:center;min-height:44px;background:var(--bg);border-radius:12px;padding:0 4px 0 12px;font-size:13px;font-weight:600}
+.tlg i{display:inline-block;width:16px;height:5px;border-radius:3px;vertical-align:middle;margin-right:4px}
+.tlg button{border:0;background:none;color:var(--sub);font-size:12px;min-height:40px;padding:0 8px}
+.kme{width:18px;height:18px;border-radius:50%;background:#1f6feb;border:3px solid #fff;box-shadow:0 0 0 7px rgb(31 111 235/.22)}
+body.mapx{grid-template-rows:1fr}body.mapx #top,body.mapx #sheet{display:none}body.mapx #main{grid-row:1/-1}
+body.mapx .fab{bottom:calc(24px + var(--safe-b))}
+@media (min-width:820px){body.mapx{grid-template-columns:1fr}body.mapx #main{grid-column:1}}
+/* ---------- 설정: 점검·버전 */
+.diag{border-top:1px solid var(--line);padding-top:12px;margin-top:4px}
+.diag>button{width:100%;justify-content:center}
+#kakaoDiag{white-space:pre-wrap;word-break:break-all;background:var(--card);border-radius:10px;padding:10px;font-size:12.5px;line-height:1.5;margin:10px 0 0}
+.ver{color:var(--sub);font-size:13px;margin:12px 0 0}
