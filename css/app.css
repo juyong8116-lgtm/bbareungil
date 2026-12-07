@@ -263,3 +263,15 @@ body.mapx .fab{bottom:calc(24px + var(--safe-b))}
 .diag>button{width:100%;justify-content:center}
 #kakaoDiag{white-space:pre-wrap;word-break:break-all;background:var(--card);border-radius:10px;padding:10px;font-size:12.5px;line-height:1.5;margin:10px 0 0}
 .ver{color:var(--sub);font-size:13px;margin:12px 0 0}
+
+/* ---------- 환승 구간 */
+.path .xw{font-size:12.5px;font-weight:600;color:var(--sub);border:1.5px dashed var(--line);border-radius:999px;padding:1px 8px}
+.tl .xt{display:inline-block;font-size:12px;font-weight:700;color:var(--acc-ink);background:var(--acc);border-radius:6px;padding:0 6px;margin-right:2px}
+.tl .xfer{color:var(--ink)}
+.tl .xhow{font-size:14px;color:var(--ink);margin-top:4px;line-height:1.45}
+.tl .xhow b{font-size:14px}
+.tl .lg details{margin-top:6px}
+.tl .lg summary{cursor:pointer;color:var(--car);font-weight:600}
+.wsteps{margin:6px 0 4px;padding-left:20px;color:var(--ink)}
+.wsteps li{padding:2px 0}.wsteps small{display:inline;color:var(--sub)}
+.tl .lg .mini{margin-top:6px}

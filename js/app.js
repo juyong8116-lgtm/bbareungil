@@ -7,11 +7,12 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
-const APP_VER = '2026.12.07';
+const APP_VER = '2026.12.07b';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
 const kakaoKey = () => S.kakaojs || window.BG_CONFIG?.kakaoJsKey || '';
+const odsayKey = () => S.odsay || window.BG_CONFIG?.odsayKey || '';
 // 예전 버전(v1)에 넣어 둔 ODsay·카카오 JavaScript 키가 있으면 한 번 가져옴 (같은 주소에서만 보임)
 {
   let v1 = null;
@@ -241,12 +242,12 @@ function doorSide(Lg) {
 }
 
 async function odsayRoutes(o, d) {
-  const url = `https://api.odsay.com/v1/api/searchPubTransPathT?lang=0&OPT=0&SX=${o.lng}&SY=${o.lat}&EX=${d.lng}&EY=${d.lat}&apiKey=${encodeURIComponent(S.odsay)}`;
+  const url = `https://api.odsay.com/v1/api/searchPubTransPathT?lang=0&OPT=0&SX=${o.lng}&SY=${o.lat}&EX=${d.lng}&EY=${d.lat}&apiKey=${encodeURIComponent(odsayKey())}`;
   const j = await getJSON(url);
   if (j.error) {
     const e = Array.isArray(j.error) ? j.error[0] : j.error, code = String(e.code);
     const err = new Error(code === '-98' ? '출발지와 도착지가 가까워(약 700m 이내) 대중교통 경로가 없습니다. 도보 경로를 확인하세요.'
-      : code === '500' || /apikey|ApiKey/i.test(e.msg || e.message || '') ? 'ODsay API 키가 올바르지 않거나 이 주소(URI)가 등록되지 않았습니다.'
+      : code === '500' || /apikey|ApiKey|auth/i.test(e.msg || e.message || '') ? `ODsay 키가 올바르지 않거나 ODsay LAB의 서비스 URI에 ${location.origin}이 등록되지 않았습니다.`
       : (e.msg || e.message || 'ODsay 오류 ' + code));
     err.known = code === '-98';
     throw err;
@@ -257,7 +258,7 @@ function normOdsay(p, o, d) {
   const legs = [];
   for (const s of p.subPath || []) {
     const tt = s.trafficType;
-    if (tt === 3) { if (s.distance > 0 || s.sectionTime > 0) legs.push({ type: 'walk', min: s.sectionTime || 0, distM: s.distance || 0 }); continue; }
+    if (tt === 3) { legs.push({ type: 'walk', min: s.sectionTime || 0, distM: s.distance || 0 }); continue; }
     const lane = s.lane || [];
     const sub = tt === 1, bus = tt === 2;
     const stops = (s.passStopList?.stations || []).map(x => ({ name: x.stationName, lat: +x.y, lng: +x.x }));
@@ -273,13 +274,22 @@ function normOdsay(p, o, d) {
       names, color, way: clean(s.way), wayCode: clean(s.wayCode), line: sub ? lineKey(names[0]) : null, door: sub ? parseDoor(s.door) : null,
       from, to, stops: stops.length >= 2 ? stops : [from, to] });
   }
-  linkWalks(legs, o, d);
+  fixTransfers(legs); linkWalks(legs, o, d);
   const rides = legs.filter(l => l.type !== 'walk');
   const info = p.info || {};
   const walkM = info.totalWalk ?? legs.filter(l => l.type === 'walk').reduce((a, l) => a + l.distM, 0);
   return { mode: 'transit', source: 'odsay', time: info.totalTime, cost: info.payment ?? info.totalPayment ?? null,
     walkM, walkMin: legs.filter(l => l.type === 'walk').reduce((a, l) => a + l.min, 0), transfers: Math.max(0, rides.length - 1),
     distM: info.totalDistance, legs };
+}
+// 탈것 사이에는 항상 환승 구간 하나(같은 역 환승은 0m), 처음·끝의 0m 도보는 뺌
+function fixTransfers(legs) {
+  for (let i = legs.length - 1; i >= 0; i--) {
+    const L = legs[i], next = legs[i + 1];
+    if (L.type === 'walk' && !(L.distM > 0 || L.min > 0) && (i === 0 || !next)) legs.splice(i, 1);
+    else if (L.type !== 'walk' && next && next.type !== 'walk') legs.splice(i + 1, 0, { type: 'walk', min: 0, distM: 0 });
+  }
+  return legs;
 }
 // 도보 구간의 시작·끝을 앞뒤 승하차 지점(출구 포함)으로 채움
 function linkWalks(legs, o, d) {
@@ -291,8 +301,39 @@ function linkWalks(legs, o, d) {
     L.to = { name: next ? next.from.name : d.name, lat: b.lat, lng: b.lng };
     L.toLabel = next ? (next.type === 'subway' ? `${next.from.name}${next.from.exit ? ' ' + next.from.exit + '번 출구' : ''}` : `${next.from.name} 정류장${next.from.ars ? ' (' + next.from.ars + ')' : ''}`) : d.name;
     L.transfer = !!(prev && next);
+    L.same = L.transfer && L.distM < 30 && dist(a, b) < 80;  // 같은 역·정류장에서 갈아타기
     L.geom = [[a.lat, a.lng], [b.lat, b.lng]];
   });
+}
+
+// 대중교통 경로의 걷는 구간(출발→역, 환승, 역→도착)을 실제 걷는 길과 회전 안내로 바꿈. 목록은 먼저 보여 주고 뒤에서 채움
+const walkCache = new Map();
+function walkPath(a, b) {
+  const k = [a.lat, a.lng, b.lat, b.lng].map(x => (+x).toFixed(5)).join();
+  if (!walkCache.has(k)) walkCache.set(k, osrm('foot', a, b, false).then(r => r[0]).catch(() => { walkCache.delete(k); return null; }));
+  return walkCache.get(k);
+}
+async function enrichWalks(routes, seq) {
+  const jobs = [];
+  routes.filter(r => r.mode === 'transit').slice(0, 5).forEach(r => r.legs.forEach(L => {
+    if (L.type !== 'walk' || L.steps || dist(L.from, L.to) < 40) return;
+    jobs.push(walkPath(L.from, L.to).then(w => {
+      if (!w) return;
+      L.geom = w.geom; L.steps = w.steps; L.stepAlong = null;
+      if (r.source === 'demo') {
+        L.distM = w.distM; L.min = Math.max(1, Math.round(w.distM / 70));
+        const ws = r.legs.filter(l => l.type === 'walk');
+        Object.assign(r, { time: r.legs.reduce((a, l) => a + l.min, 0), walkM: ws.reduce((a, l) => a + l.distM, 0), walkMin: ws.reduce((a, l) => a + l.min, 0) });
+      }
+    }));
+  }));
+  if (!jobs.length) return;
+  await Promise.all(jobs);
+  if (seq !== searchSeq) return;
+  if (G.on) { if (G.r.mode === 'transit') drawRoute(G.r, false); return; }
+  const b = $('#sheetBody'), sc = b.scrollTop, open = [...b.querySelectorAll('details')].map(x => x.open);
+  renderSheet(); b.scrollTop = sc; b.querySelectorAll('details').forEach((x, i) => { if (open[i]) x.open = true; });
+  if (st.sel?.mode === 'transit') drawRoute(st.sel, false);
 }
 
 /* ---------------- 대중교통: 키가 없을 때 쓰는 데모 경로 (실제 노선 아님) */
@@ -578,7 +619,7 @@ async function kTraffic(on) {
   $('#tTime').textContent = '교통정보 불러오는 중…';
   const ok = await loadKakaoSDK();
   if (!KX.on || !KX.traffic) return;
-  if (!ok) { $('#tTime').textContent = '교통정보 없음'; toast('실시간 교통정보를 불러오지 못했습니다. 설정 → 카카오 검색 점검으로 확인하세요', 5000); return; }
+  if (!ok) { $('#tTime').textContent = '교통정보 없음'; toast('실시간 교통정보를 불러오지 못했습니다. 설정 → 카카오·ODsay 점검으로 확인하세요', 5000); return; }
   const el = $('#kmap'), c = M ? M.getCenter() : mapCenter(), lv = Math.min(14, Math.max(1, 20 - Math.round(M ? M.getZoom() : 12)));
   el.hidden = false;
   if (!KX.map) {
@@ -825,9 +866,10 @@ async function search() {
   Object.assign(st, { busy: false, routes: rank(routes), notes });
   st.sel = st.routes[0] || null;
   renderSheet(); drawRoute(st.sel, true);
+  if (st.mode === 'transit') enrichWalks(st.routes, seq);
 }
 async function transitRoutes(o, d, notes) {
-  if (!S.odsay) { notes.push({ demo: 1, text: '데모 경로입니다. 노선·요금은 실제와 다릅니다. 설정에 ODsay API 키를 넣으면 실제 버스·지하철 경로로 안내합니다.' }); return demoRoutes(o, d); }
+  if (!odsayKey()) { notes.push({ demo: 1, text: '데모 경로입니다. 노선·요금은 실제와 다릅니다. 설정에 ODsay API 키를 넣으면 실제 버스·지하철 경로로 안내합니다.' }); return demoRoutes(o, d); }
   try { return await odsayRoutes(o, d); }
   catch (e) {
     if (e.known) { notes.push({ text: e.message }); return []; }
@@ -848,8 +890,13 @@ function barHTML(r) {
 }
 function pathHTML(r) {
   if (r.mode !== 'transit') return r.roads?.length ? `<div class="path">${r.roads.map(esc).join(' <span class="ar">→</span> ')}</div>` : '';
-  const rides = r.legs.filter(l => l.type !== 'walk');
-  return `<div class="path">${rides.map((l, i) => `${i ? '<span class="ar">→</span>' : ''}<span>${esc(l.from.name)}</span><span class="ln" style="--c:${l.color}">${esc(l.names[0])}</span>`).join('')}${rides.length ? `<span class="ar">→</span><span>${esc(rides.at(-1).to.name)}</span>` : ''}</div>`;
+  const out = []; let last = '';
+  r.legs.forEach(l => {
+    if (l.type === 'walk') { if (l.transfer) out.push(`<span class="xw">${l.same ? '같은 곳 환승' : '걸어서 ' + fmtMin(l.min)}</span>`); return; }
+    out.push(`${l.from.name !== last ? `<span>${esc(l.from.name)}</span><span class="ar">→</span>` : ''}<span class="ln" style="--c:${l.color}">${esc(l.names[0])}</span><span class="ar">→</span><span>${esc(l.to.name)}</span>`);
+    last = l.to.name;
+  });
+  return `<div class="path">${out.join('<span class="ar">→</span>')}</div>`;
 }
 function metaHTML(r) {
   if (r.mode === 'car') return `<div class="meta">${fmtDist(r.distM)} · 유류비 약 ${won(r.cost)} (통행료·주차비 제외)</div>`;
@@ -935,6 +982,23 @@ const arrowSVG = (s, c = 'currentColor') => {
   const a = ROT[s.mod] ?? 0;
   return `<svg viewBox="0 0 24 24" width="26" height="26" style="transform:rotate(${a}deg)"><path d="M12 20V5m0 0-6 6m6-6 6 6" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 };
+// 걷는 구간: 환승이면 어디서 내려 어디로 걸어가는지, 걷는 길 회전 안내, 지도 보기
+function walkHTML(r, i) {
+  const Lg = r.legs[i], prev = r.legs[i - 1], next = r.legs[i + 1];
+  if (Lg.same) {
+    const how = next.type === 'subway' ? `<b>${esc(next.names[0])}</b> 갈아타는 곳 표지를 따라 승강장으로 이동` : `같은 정류장에서 <b>${esc(next.names[0])}</b> 기다리기`;
+    return `<li class="lg walk xfer"><span class="xt">환승</span> ${esc(prev.to.name)}에서 갈아타기${Lg.min ? ' · 약 ' + fmtMin(Lg.min) : ''}
+      <small>${esc(prev.names[0])} → ${esc(next.names[0])}</small><div class="xhow">${how}</div></li>`;
+  }
+  const steps = (Lg.steps || []).filter(s => s.type !== 'depart' || Lg.steps.length < 3);
+  const where = Lg.transfer
+    ? `<div class="xhow"><b>${esc(prev.to.name)}</b>${prev.to.exit ? ` ${esc(prev.to.exit)}번 출구로 나와` : '에서 내려'} → <b>${esc(Lg.toLabel)}</b>까지 걸어가기</div>`
+    : `<small>${esc(Lg.toLabel)}까지</small>`;
+  const list = steps.length ? `<details><summary>걷는 길 안내 ${steps.length}단계</summary><ol class="wsteps">${steps.map(s =>
+    `<li>${s.type === 'arrive' ? `${esc(Lg.toLabel)} 도착` : `${esc(s.text)} <small>${fmtDist(s.distM)}</small>`}</li>`).join('')}</ol></details>` : '';
+  return `<li class="lg walk${Lg.transfer ? ' xfer' : ''}">${Lg.transfer ? '<span class="xt">환승</span> ' : ''}도보 ${fmtMin(Lg.min)} · ${fmtDist(Lg.distM)}${where}${list}
+    <button class="mini" data-fitleg="${i}">걷는 길 지도에서 보기</button></li>`;
+}
 function detailHTML(r) {
   const head = `<div class="dh"><button class="back" data-act="back">← 경로 목록</button>
     <div class="sum"><b class="t">${fmtMin(r.time)}</b><span class="arr">${clock(r.time)} 도착</span><span class="cost">${won(r.cost)}</span></div>
@@ -946,10 +1010,7 @@ function detailHTML(r) {
     return head + steps + (r.mode === 'car' ? '<p class="foot">경로: OpenStreetMap · OSRM. 실시간 교통·통행료는 반영되지 않습니다.</p>' : '');
   }
   const items = [`<li class="n start"><b>${esc(st.o.name)}</b><small>출발</small></li>`];
-  r.legs.forEach(Lg => {
-    if (Lg.type === 'walk') items.push(`<li class="lg walk">${Lg.transfer ? '환승 · ' : ''}도보 ${fmtMin(Lg.min)} · ${fmtDist(Lg.distM)}<small>${esc(Lg.toLabel)}까지</small></li>`);
-    else items.push(rideHTML(Lg));
-  });
+  r.legs.forEach((Lg, i) => items.push(Lg.type === 'walk' ? walkHTML(r, i) : rideHTML(Lg)));
   items.push(`<li class="n end"><b>${esc(st.d.name)}</b><small>도착</small></li>`);
   return head + `<ol class="tl">${items.join('')}</ol>` + (r.source === 'demo' ? '<p class="foot">데모 경로입니다. 실제 노선·요금은 ODsay 키를 설정하세요.</p>' : '<p class="foot">경로·요금: ODsay</p>');
 }
@@ -1054,9 +1115,22 @@ function guideTransit(p, first) {
   const remain = `${step} · 남은 약 ${fmtMin(remainMin)} · ${clock(remainMin)} 도착`;
   if (!Lg) return;
   if (Lg.type === 'walk') {
-    const dd = p ? dist(p, Lg.to) : null;
+    const dd = p ? dist(p, Lg.to) : null, next = r.legs[G.i + 1];
     G.target = Lg.to; G.targetName = G.i === r.legs.length - 1 ? '목적지' : Lg.to.name;
-    setNav('<span>도보</span>', dd == null ? fmtDist(Lg.distM) : fmtDist(dd), `${Lg.toLabel}까지 걸어가세요`, G.i === r.legs.length - 1 ? '' : nextRideHint(G.i + 1), remain);
+    if (Lg.same) {
+      setNav('<span>환승</span>', `${next.names[0]}`, `${Lg.from.name}에서 갈아타세요`, next.type === 'subway' ? `${next.names[0]} 갈아타는 곳 표지를 따라가세요` : '같은 정류장에서 기다리세요', remain);
+      if (!G.said.has(G.i + 'w')) { G.said.add(G.i + 'w'); speak(`${Lg.from.name}에서 ${next.names[0].replace(/\(데모\)/, '')}으로 갈아타세요.`); }
+      setTimeout(() => { if (G.on && G.r === r && r.legs[G.i] === Lg) advance(); }, 6000);
+      return;
+    }
+    let turn = '';
+    if (Lg.steps?.length && p) {
+      Lg.stepAlong ||= Lg.steps.map(s => nearestOnLine(s, Lg.geom).along);
+      const me = nearestOnLine(p, Lg.geom).along, j = Lg.stepAlong.findIndex((a, k) => k > 0 && a > me + 5);
+      if (j > 0 && Lg.steps[j].type !== 'arrive') turn = `${fmtDist(Lg.stepAlong[j] - me)} 앞 ${Lg.steps[j].text}`;
+    }
+    setNav('<span>도보</span>', dd == null ? fmtDist(Lg.distM) : fmtDist(dd), `${Lg.transfer ? '환승: ' : ''}${Lg.toLabel}까지 걸어가세요`,
+      [turn, G.i === r.legs.length - 1 ? '' : nextRideHint(G.i + 1)].filter(Boolean).join(' · '), remain);
     if (first || !G.said.has(G.i + 'w')) { G.said.add(G.i + 'w'); speak(`${Lg.toLabel}까지 ${fmtDist(dd ?? Lg.distM).replace('m', '미터').replace('km', '킬로미터')} 걸어가세요.`); }
     if (dd != null && dd < 35) advance();
     return;
@@ -1147,6 +1221,7 @@ async function kakaoDiag() {
   const ok = await loadKakaoSDK();
   if (!ok) {
     log('✗ 카카오 SDK 실패: ' + kakaoWhy);
+    setTimeout(() => odsayDiag(log), 0);
     log('→ developers.kakao.com → 상단 [앱] → 이 키의 앱에서\n  ① 앱 → 플랫폼 키 → JavaScript 키 → JavaScript SDK 도메인에 ' + location.origin + ' 등록 (제품 링크 관리 아님)\n  ② 카카오맵(지도/로컬) 사용 설정 ON' + (S.kakaojs ? '\n  ③ 설정의 JS 키 칸을 비우면 앱 기본 키를 씁니다' : ''));
     $('#kakaoTest').disabled = false; return;
   }
@@ -1161,7 +1236,16 @@ async function kakaoDiag() {
     ad.slice(0, 3).forEach(x => log('   · ' + (x.road_address?.address_name || x.address_name) + ' [' + x.address_type + ']' + (x.road_address?.building_name ? ' ' + x.road_address.building_name : '')));
   }
   if (ks === sv.Status.ERROR) log('→ 검색이 거부됨: 사이트 도메인 등록 또는 카카오맵 사용 설정을 확인하세요');
+  await odsayDiag(log);
   $('#kakaoTest').disabled = false;
+}
+async function odsayDiag(log) {
+  log('\n[ODsay 대중교통] 키 ' + (odsayKey() ? odsayKey().slice(0, 4) + '…' + odsayKey().slice(-4) + (S.odsay ? ' (설정)' : ' (앱 기본)') : '없음'));
+  if (!odsayKey()) return;
+  try {
+    const r = await odsayRoutes({ lat: 37.5547, lng: 126.9707, name: '서울역' }, { lat: 37.4979, lng: 127.0276, name: '강남역' });
+    log((r.length ? '✓' : '–') + ` 서울역→강남역 경로 ${r.length}개` + (r[0] ? ` · 1번 ${fmtMin(r[0].time)} ${won(r[0].cost)}` : ''));
+  } catch (e) { log('✗ ' + e.message + '\n→ lab.odsay.com → 애플리케이션 → 서비스 URI에 ' + location.origin + ' 등록 확인'); }
 }
 $('#kakaoTest').addEventListener('click', kakaoDiag);
 
@@ -1208,6 +1292,8 @@ $('#sheetBody').addEventListener('click', e => {
   if (dc) { setPlace('d', st.destChips[+dc.dataset.dest]); return; }
   const q = e.target.closest('[data-q]');
   if (q) { const [a, b] = q.dataset.q.split('|').map(n => localPlaces(n)[0]); st.o = a; st.d = b; store.set('o', a); store.set('d', b); input('o').value = a.name; input('d').value = b.name; syncClear(); search(); return; }
+  const fl = e.target.closest('[data-fitleg]');
+  if (fl && M && st.sel) { const Lg = st.sel.legs[+fl.dataset.fitleg]; if (innerWidth < 820) setSheet('low'); setTimeout(() => fitTo(Lg.geom), 280); return; }
   const z = e.target.closest('[data-zoom]');
   if (z && M) { const [la, ln] = z.dataset.zoom.split(',').map(Number); if (innerWidth < 820) setSheet('low'); setTimeout(() => M.setView([la, ln], 18), 280); return; }
   const a = e.target.closest('[data-act]');
@@ -1257,5 +1343,5 @@ input('o').value = st.o?.name || ''; input('d').value = st.d?.name || ''; syncCl
 document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-selected', x.dataset.mode === st.mode));
 renderSheet(); drawOD(); syncFab();
 startHere();
-window.__bg = { st, G, H, startGuide, onPos };
+window.__bg = { st, G, H, startGuide, onPos, search };
 }
