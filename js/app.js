@@ -7,7 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
-const APP_VER = '2026.12.07c';
+const APP_VER = '2026.12.07d';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
@@ -241,7 +241,7 @@ function doorSide(Lg) {
   return hit ? hit[3] : null;
 }
 
-async function odsayRaw(o, d) {
+async function odsayFetch(o, d) {
   const url = `https://api.odsay.com/v1/api/searchPubTransPathT?lang=0&OPT=0&SX=${o.lng}&SY=${o.lat}&EX=${d.lng}&EY=${d.lat}&apiKey=${encodeURIComponent(odsayKey())}`;
   const j = await getJSON(url);
   if (j.error) {
@@ -250,16 +250,45 @@ async function odsayRaw(o, d) {
       : code === '500' || /apikey|ApiKey|auth/i.test(e.msg || e.message || '') ? `ODsay 키가 올바르지 않거나 ODsay LAB의 서비스 URI에 ${location.origin}이 등록되지 않았습니다.`
       : (e.msg || e.message || 'ODsay 오류 ' + code));
     err.known = code === '-98';
+    err.none = code === '-99' || /결과가 없/.test(e.msg || e.message || '');
     throw err;
   }
-  return j.result?.path || [];
+  return (j.result?.path || []).map(slimPath);
+}
+// 저장 공간을 아끼려고 쓰는 값만 남김
+const slimPath = p => ({ pathType: p.pathType, info: p.info, subPath: (p.subPath || []).map(s => s.passStopList?.stations
+  ? { ...s, passStopList: { stations: s.passStopList.stations.map(x => ({ stationName: x.stationName, x: x.x, y: x.y })) } } : s) });
+// ODsay 무료는 하루 30건: 같은 구간(약 100m 단위)은 3시간 동안 저장한 결과를 다시 씀(앱을 껐다 켜도 유지). 동시에 같은 요청은 한 번만
+const OD_TTL = 3 * 3600e3, OD_MAX = 25, OD_FREE = 30;
+const odKey = (o, d) => [o.lat, o.lng, d.lat, d.lng].map(x => (+x).toFixed(3)).join();
+const todayStr = () => new Date().toLocaleDateString('sv');
+const odUse = () => { const u = store.get('odUse', {}); return u.day === todayStr() ? u.n : 0; };
+const odHit = (o, d) => { const h = store.get('odCache', {})[odKey(o, d)]; return h && Date.now() - h.t < OD_TTL ? h : null; };
+const odMem = new Map();
+function odSave(k, v) {
+  const C = store.get('odCache', {}); C[k] = v;
+  Object.keys(C).sort((a, b) => C[b].t - C[a].t).slice(OD_MAX).forEach(x => delete C[x]);
+  try { localStorage.setItem('bg.odCache', JSON.stringify(C)); }
+  catch { try { localStorage.setItem('bg.odCache', JSON.stringify({ [k]: v })); } catch {} }
+}
+async function odsayRaw(o, d) {
+  const k = odKey(o, d), hit = odHit(o, d);
+  if (hit) { if (hit.err) throw Object.assign(new Error(hit.err), { known: hit.known, none: !hit.known }); return hit.p; }
+  if (odMem.has(k)) return odMem.get(k);
+  const pr = (async () => {
+    store.set('odUse', { day: todayStr(), n: odUse() + 1 });
+    try { const p = await odsayFetch(o, d); odSave(k, { t: Date.now(), p }); return p; }
+    catch (e) { if (e.known || e.none) odSave(k, { t: Date.now(), err: e.message, known: !!e.known }); throw e; }
+  })().finally(() => odMem.delete(k));
+  odMem.set(k, pr);
+  return pr;
 }
 // 도시간(기차·고속·시외버스·항공) 경로: ODsay는 터미널↔터미널만 주므로 출발지→터미널, 터미널→도착지를 따로 찾아 붙임
 const isInter = p => p.pathType >= 11 || (p.subPath || []).some(s => s.trafficType >= 4);
 async function odsayRoutes(o, d) {
   const paths = await odsayRaw(o, d);
   const city = paths.filter(p => !isInter(p)).map(p => normOdsay(p, o, d));
-  const inter = await Promise.all(paths.filter(isInter).slice(0, 4).map(p => connectInter(normOdsay(p, o, d), o, d).catch(() => null)));
+  const inter = await Promise.all(paths.filter(isInter).slice(0, 2).map(p => connectInter(normOdsay(p, o, d), o, d).catch(() => null)));
   return [...city, ...inter.filter(Boolean)];
 }
 // 택시 요금(대략): 기본 4,800원(1.6km) + 131m당 100원
@@ -275,7 +304,7 @@ async function cityLegRaw(a, b) {
   const D = dist(a, b);
   if (D < 60) return { legs: [], time: 0, cost: 0 };
   let best = null;
-  if (D > 700) {
+  if (D > 1500) {  // 1.5km 이내는 ODsay를 부르지 않고 걷기
     try {
       best = (await odsayRaw(a, b)).filter(p => !isInter(p)).map(p => normOdsay(p, a, b)).sort((x, y) => x.time - y.time || (x.cost ?? 0) - (y.cost ?? 0))[0] || null;
     } catch {}
@@ -923,8 +952,10 @@ async function search() {
 }
 async function transitRoutes(o, d, notes) {
   if (!odsayKey()) { notes.push({ demo: 1, text: '데모 경로입니다. 노선·요금은 실제와 다릅니다. 설정에 ODsay API 키를 넣으면 실제 버스·지하철 경로로 안내합니다.' }); return demoRoutes(o, d); }
+  if (dist(o, d) < 700) { notes.push({ text: '출발지와 도착지가 가까워(약 700m 이내) 대중교통 경로가 없습니다. 도보 경로를 확인하세요.' }); return []; }
   try {
     const rs = await odsayRoutes(o, d);
+    if (odUse() >= OD_FREE - 5) notes.push({ err: odUse() >= OD_FREE, text: `오늘 이 휴대폰에서 ODsay를 ${odUse()}건 썼습니다(무료 하루 ${OD_FREE}건). 넘으면 내일까지 데모 경로로 바뀝니다. 같은 구간 재검색은 저장된 결과를 써서 세지 않습니다.` });
     if (rs.some(r => r.inter)) notes.push({ text: '기차·고속·시외버스는 시간표대로 다녀서 기다리는 시간이 더해질 수 있습니다. 상세 화면에서 시간표를 확인하세요. 택시 구간 요금은 대략입니다.' });
     return rs;
   }
@@ -1264,7 +1295,7 @@ function advance(back) {
 function openSettings() {
   const f = $('#setForm');
   for (const k of Object.keys(DEF)) { const el = f.elements[k]; if (el.type === 'checkbox') el.checked = !!S[k]; else el.value = S[k]; }
-  $('#originTxt').textContent = location.origin; $('#appVer').textContent = APP_VER;
+  $('#originTxt').textContent = location.origin; $('#appVer').textContent = APP_VER; $('#odUse').textContent = `${odUse()}/${OD_FREE}`;
   $('#settings').hidden = false; f.elements.odsay.focus();
 }
 $('#setForm').addEventListener('submit', e => {
@@ -1314,10 +1345,12 @@ async function kakaoDiag() {
 async function odsayDiag(log) {
   log('\n[ODsay 대중교통] 키 ' + (odsayKey() ? odsayKey().slice(0, 4) + '…' + odsayKey().slice(-4) + (S.odsay ? ' (설정)' : ' (앱 기본)') : '없음'));
   if (!odsayKey()) return;
+  const t1 = { lat: 37.5547, lng: 126.9707 }, t2 = { lat: 37.4979, lng: 127.0276 };
+  log(`오늘 이 휴대폰 사용 ${odUse()}/${OD_FREE}건` + (odHit(t1, t2) ? ' · 최근 시험 결과 재사용(사용량 안 씀)' : ''));
   try {
     const r = await odsayRoutes({ lat: 37.5547, lng: 126.9707, name: '서울역' }, { lat: 37.4979, lng: 127.0276, name: '강남역' });
     log((r.length ? '✓' : '–') + ` 서울역→강남역 경로 ${r.length}개` + (r[0] ? ` · 1번 ${fmtMin(r[0].time)} ${won(r[0].cost)}` : ''));
-  } catch (e) { log('✗ ' + e.message + '\n→ lab.odsay.com → 애플리케이션 → 서비스 URI에 ' + location.origin + ' 등록 확인'); }
+  } catch (e) { log('✗ ' + e.message + (e.none || e.known ? '' : '\n→ lab.odsay.com → 애플리케이션 → 서비스 URI에 ' + location.origin + ' 등록 확인 · 오늘 무료 30건을 다 썼을 수도 있습니다')); }
 }
 $('#kakaoTest').addEventListener('click', kakaoDiag);
 
