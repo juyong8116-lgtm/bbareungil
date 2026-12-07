@@ -7,7 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
-const APP_VER = '2026.12.07h';
+const APP_VER = '2026.12.07i';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
@@ -251,6 +251,7 @@ async function odsayFetch(o, d) {
       : (e.msg || e.message || 'ODsay 오류 ' + code));
     err.known = code === '-98';
     err.none = code === '-99' || /결과가 없/.test(e.msg || e.message || '');
+    err.quota = /quota|exceed|limit|한도|초과/i.test(e.msg || e.message || '');
     throw err;
   }
   return (j.result?.path || []).map(slimPath);
@@ -274,11 +275,18 @@ function odSave(k, v) {
 async function odsayRaw(o, d) {
   const k = odKey(o, d), hit = odHit(o, d);
   if (hit) { if (hit.err) throw Object.assign(new Error(hit.err), { known: hit.known, none: !hit.known }); return hit.p; }
+  // 오늘 무료 한도를 넘었으면(0시에 다시 생김) 그날은 부르지 않음
+  if (store.get('odQuota') === todayStr()) throw Object.assign(new Error('오늘 ODsay 무료 사용량을 다 썼습니다'), { quota: true });
   if (odMem.has(k)) return odMem.get(k);
   const pr = (async () => {
     store.set('odUse', { day: todayStr(), n: odUse() + 1 });
     try { const p = await odsayFetch(o, d); odSave(k, { t: Date.now(), p }); return p; }
-    catch (e) { if (e.known || e.none) odSave(k, { t: Date.now(), err: e.message, known: !!e.known }); throw e; }
+    catch (e) {
+      if (/HTTP 429/.test(e.message)) e.quota = true;
+      if (e.quota) { store.set('odQuota', todayStr()); store.set('odUse', { day: todayStr(), n: Math.max(odUse(), OD_FREE) }); }
+      else if (e.known || e.none) odSave(k, { t: Date.now(), err: e.message, known: !!e.known });
+      throw e;
+    }
   })().finally(() => odMem.delete(k));
   odMem.set(k, pr);
   return pr;
@@ -977,12 +985,16 @@ async function transitRoutes(o, d, notes) {
   if (dist(o, d) < 700) { notes.push({ text: '출발지와 도착지가 가까워(약 700m 이내) 대중교통 경로가 없습니다. 도보 경로를 확인하세요.' }); return []; }
   try {
     const rs = await odsayRoutes(o, d);
-    if (odUse() >= OD_FREE - 5) notes.push({ err: odUse() >= OD_FREE, text: `오늘 이 휴대폰에서 ODsay를 ${odUse()}건 썼습니다(무료 하루 ${OD_FREE}건). 넘으면 내일까지 데모 경로로 바뀝니다. 같은 구간 재검색은 저장된 결과를 써서 세지 않습니다.` });
+    if (odUse() >= OD_FREE - 5) notes.push({ err: odUse() >= OD_FREE, text: `오늘 이 휴대폰에서 ODsay를 ${odUse()}건 썼습니다(무료 하루 ${OD_FREE}건). 넘으면 내일 0시까지 카카오맵·네이버지도 버튼으로 안내합니다. 같은 구간 재검색은 저장된 결과를 써서 세지 않습니다.` });
     if (rs.some(r => r.inter)) notes.push({ text: '기차·고속·시외버스는 터미널·역에서 기다리는 시간을 10분(항공 60분)으로 넣었습니다. 시간표에 따라 더 기다릴 수 있으니 상세 화면에서 시간표를 확인하세요. 택시 구간 요금은 대략입니다.' });
     return rs;
   }
   catch (e) {
     if (e.known) { notes.push({ text: e.message }); return []; }
+    if (e.quota) {
+      notes.push({ err: 1, links: 1, text: `오늘 ODsay 무료 사용량(하루 ${OD_FREE}건)을 다 썼습니다. 내일 0시 이후에 다시 실제 경로가 나옵니다. 지금은 아래 버튼으로 카카오맵·네이버지도 대중교통 길찾기를 이용하세요.` });
+      return [];
+    }
     notes.push({ err: 1, demo: 1, text: `실제 경로를 불러오지 못했습니다: ${e.message} 아래는 데모 경로입니다.` });
     return demoRoutes(o, d);
   }
@@ -1035,7 +1047,7 @@ function emptyHTML() {
   <div class="quick">${q.map(([a, b]) => `<button class="chip" data-q="${esc(a)}|${esc(b)}">${esc(a)} → ${esc(b)}</button>`).join('')}</div></div>`;
 }
 function notesHTML() {
-  return st.notes.map(n => `<div class="note${n.err ? ' err' : ''}">${esc(n.text)}${n.demo ? ' <button data-act="settings">설정 열기</button>' : ''}</div>`).join('');
+  return st.notes.map(n => `<div class="note${n.err ? ' err' : ''}">${esc(n.text)}${n.demo ? ' <button data-act="settings">설정 열기</button>' : ''}${n.links && st.o && st.d ? extLinks({ mode: 'transit' }) : ''}</div>`).join('');
 }
 function listHTML() {
   const rule = st.mode === 'car' ? '빠른 순 · 같으면 비용(유류비+통행료) 순' : st.mode === 'walk' ? '도보 경로' : (+S.tol ? `빠른 순 · ${+S.tol}분 이내 차이는 요금 순` : '빠른 순 · 같으면 요금 순');
