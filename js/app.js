@@ -7,7 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
-const APP_VER = '2026.12.07f';
+const APP_VER = '2026.12.07e';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
@@ -507,59 +507,7 @@ async function osrm(profile, o, d, alt, exclude) {
   });
 }
 const fuelCost = m => Math.round(m / 1000 / (+S.kmpl || 12) * (+S.fuel || 1700) / 10) * 10;
-/* ---------------- 승용차: 카카오모빌리티 길찾기 (실시간 교통 반영 시간, 실제 통행료). REST 키는 이 휴대폰 설정에만 저장 */
-const TCOL = { 1: '#e5312f', 2: '#f97316', 3: '#ffb300', 4: '#2fb84f' };  // 정체·지체·서행·원활
-const naviMod = t => /유턴|U턴/i.test(t) ? 'uturn' : /좌회전/.test(t) ? 'left' : /우회전/.test(t) ? 'right' : /왼쪽/.test(t) ? 'slight left' : /오른쪽/.test(t) ? 'slight right' : 'straight';
-const naviMemo = new Map();
-let naviErr = '';
-function naviErrText(m) {
-  return /401/.test(m) ? 'REST API 키가 올바르지 않습니다' : /403/.test(m) ? '이 카카오 앱에 길찾기(카카오모빌리티) 권한이 없습니다'
-    : /429/.test(m) ? '오늘 길찾기 무료 사용량을 넘었습니다' : /fetch|Load failed|NetworkError/i.test(m) ? '브라우저에서 카카오모빌리티에 접속하지 못했습니다' : m;
-}
-async function kakaoNavi(o, d, avoidToll) {
-  const url = `https://apis-navi.kakaomobility.com/v1/directions?origin=${o.lng},${o.lat}&destination=${d.lng},${d.lat}&priority=RECOMMEND&alternatives=${avoidToll ? 'false' : 'true'}&summary=false&car_fuel=GASOLINE&car_type=1${avoidToll ? '&avoid=toll' : ''}`;
-  const hit = naviMemo.get(url);
-  if (hit && Date.now() - hit.t < 5 * 60e3) return hit.v;  // 5분 안의 같은 검색은 다시 부르지 않음(교통은 계속 바뀌므로 짧게)
-  let j;
-  try { j = await getJSON(url, { headers: { Authorization: 'KakaoAK ' + S.kakao } }, 10000); }
-  catch (e) { throw new Error(naviErrText(e.message)); }
-  const rs = (j.routes || []).filter(r => r.result_code === 0);
-  if (!rs.length) throw new Error(j.routes?.[0]?.result_msg || '길찾기 결과가 없습니다');
-  const v = rs.map(r => {
-    const s = r.summary, geom = [], traffic = [], roads = {}, guides = [];
-    for (const sec of r.sections || []) {
-      for (const rd of sec.roads || []) {
-        const pts = [];
-        for (let i = 0; i + 1 < rd.vertexes.length; i += 2) pts.push([rd.vertexes[i + 1], rd.vertexes[i]]);
-        geom.push(...(geom.length ? pts.slice(1) : pts));
-        if (TCOL[rd.traffic_state] && pts.length > 1) traffic.push({ pts, s: rd.traffic_state });
-        if (rd.name) roads[rd.name] = (roads[rd.name] || 0) + rd.distance;
-      }
-      guides.push(...(sec.guides || []));
-    }
-    // 카카오 안내 지점의 거리는 '이전 지점부터'이므로 '이후 거리'로 한 칸씩 당김
-    const steps = guides.map((g, i) => {
-      const type = g.type === 100 ? 'depart' : g.type === 101 ? 'arrive' : 'turn';
-      const text = type === 'depart' ? '출발' : type === 'arrive' ? '목적지 도착' : `${g.guidance || '진행'}${g.name ? ' · ' + g.name : ''}`;
-      return { text, type, mod: naviMod(g.guidance || ''), distM: guides[i + 1]?.distance || 0, lat: g.y, lng: g.x, road: g.name || '' };
-    });
-    const fuel = fuelCost(s.distance), toll = s.fare?.toll || 0;
-    return { mode: 'car', source: 'kakao', time: Math.max(1, Math.round(s.duration / 60)), distM: s.distance, fuel, toll, cost: fuel + toll, taxi: s.fare?.taxi,
-      free: !!avoidToll, walkM: 0, geom, traffic, steps, roads: Object.entries(roads).sort((a, b) => b[1] - a[1]).slice(0, 2).map(e => e[0]) };
-  });
-  naviMemo.set(url, { t: Date.now(), v });
-  return v;
-}
 async function carRoutes(o, d) {
-  naviErr = '';
-  if (S.kakao) {
-    try {
-      const [main, free] = await Promise.all([kakaoNavi(o, d, false), kakaoNavi(o, d, true).catch(() => [])]);
-      const out = main.map(r => ({ ...r, free: false })), f = free[0];
-      if (f && f.toll === 0 && out.some(r => r.toll > 0) && !out.some(r => r.toll === 0 && Math.abs(r.distM - f.distM) < 300)) out.push({ ...f, free: true });
-      return out;
-    } catch (e) { naviErr = e.message; }
-  }
   try {
     // 보통 경로(대안 포함) + 유료도로를 피하는 경로를 함께 찾아 시간·비용(유류비+통행료)으로 비교
     const [main, free] = await Promise.all([osrm('car', o, d, true), osrm('car', o, d, false, 'toll').catch(() => [])]);
@@ -658,8 +606,6 @@ function drawRoute(r, fit) {
       });
     } else {
       line(r.geom, r.mode === 'car' ? '#1f6feb' : '#6b7280', r.mode === 'car' ? 7 : 5, r.mode === 'walk' ? '1 10' : null);
-      // 카카오 길찾기 결과는 도로별 교통 상황(원활·서행·지체·정체)을 경로 위에 색으로
-      (r.traffic || []).forEach(t => L.polyline(t.pts, { color: TCOL[t.s], weight: 4, opacity: .95, lineCap: 'round', interactive: false }).addTo(routeLayer));
       pts.push(...r.geom);
     }
   }
@@ -1009,7 +955,6 @@ async function search() {
     if (wk.status === 'fulfilled' && (wk.value.time <= 60 || !routes.length)) routes.push(wk.value);
   } else if (st.mode === 'car') {
     routes = await carRoutes(o, d);
-    if (naviErr) notes.push({ err: 1, text: `카카오 길찾기를 쓰지 못해 기본 경로 서버로 찾았습니다 (${naviErr}). 시간에 실시간 교통이 빠지고 통행료는 추정치입니다. 설정 → 점검으로 확인하세요.` });
     if (routes[0]?.source === 'estimate') notes.push({ err: 1, text: `경로 서버에 연결하지 못해 직선거리로 추정했습니다 (${routes[0].err}). 아래 내비 앱 버튼으로 안내를 받으세요.` });
   } else {
     routes = [await walkRoute(o, d)];
@@ -1058,7 +1003,7 @@ function pathHTML(r) {
   return `<div class="path">${out.join('<span class="ar">→</span>')}</div>`;
 }
 function metaHTML(r) {
-  if (r.mode === 'car') return `<div class="meta">${fmtDist(r.distM)} · 유류비 약 ${won(r.fuel ?? r.cost)}${r.toll ? ` + 통행료 ${r.source === 'kakao' ? '' : '약 '}${won(r.toll)}${r.tollKm ? ` <small>(유료도로 ${Math.round(r.tollKm)}km)</small>` : ''}` : r.toll === 0 ? ' · 통행료 없음' : ' · 통행료 미포함'}${r.free ? ' · 유료도로 피함' : ''}</div>`;
+  if (r.mode === 'car') return `<div class="meta">${fmtDist(r.distM)} · 유류비 약 ${won(r.fuel ?? r.cost)}${r.toll ? ` + 통행료 약 ${won(r.toll)} <small>(유료도로 ${Math.round(r.tollKm)}km)</small>` : r.toll === 0 ? ' · 통행료 없음' : ' · 통행료 미포함'}${r.free ? ' · 유료도로 피함' : ''}</div>`;
   if (r.mode === 'walk') return `<div class="meta">걷기만 · ${fmtDist(r.distM)} · 요금 없음</div>`;
   return `<div class="meta">도보 ${fmtMin(r.walkMin || r.walkM / 70)} · ${fmtDist(r.walkM)} · ${r.transfers ? '환승 ' + r.transfers + '회' : '환승 없음'}</div>`;
 }
@@ -1092,7 +1037,7 @@ function listHTML() {
   const sv = findFav(st.d);
   return `<div class="lh"><h2>${esc(st.o.name)} → ${esc(st.d.name)}</h2>
     <button class="star${sv ? ' on' : ''}" data-act="favSave" aria-label="도착지를 자주 가는 곳에 ${sv ? '저장됨, 수정' : '저장'}">${svgI('star', !!sv)}<span>${sv ? esc(sv.label) : '저장'}</span></button><p>${rule}</p></div>${notesHTML()}${body}
-    <p class="foot">${st.mode === 'transit' ? '도착 시각은 지금 출발 기준 예상입니다. 배차 간격과 실시간 도착 정보는 반영되지 않습니다.' : (st.routes[0]?.source === 'kakao' ? '승용차 시간은 카카오모빌리티의 실시간 교통을 반영한 예상치입니다. 경로 위 색: 초록 원활 · 노랑 서행 · 주황 지체 · 빨강 정체.' : '승용차 시간은 실시간 교통정보 없이 계산된 예상치입니다.')}</p>`;
+    <p class="foot">${st.mode === 'transit' ? '도착 시각은 지금 출발 기준 예상입니다. 배차 간격과 실시간 도착 정보는 반영되지 않습니다.' : '승용차 시간은 실시간 교통정보 없이 계산된 예상치입니다.'}</p>`;
 }
 const sideSVG = side => {
   const one = a => `<svg viewBox="0 0 24 24" width="18" height="18" style="transform:rotate(${a}deg)"><path d="M5 12h13m0 0-5-5m5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -1181,7 +1126,7 @@ function detailHTML(r) {
   if (r.mode !== 'transit') {
     const steps = r.steps.length ? `<ol class="steps">${r.steps.map(s => `<li><span class="ar">${arrowSVG(s)}</span><div><b>${esc(s.text)}</b>${s.type !== 'arrive' ? `<small>이후 ${fmtDist(s.distM)}</small>` : ''}</div></li>`).join('')}</ol>`
       : '<div class="note err">상세 회전 안내를 불러오지 못했습니다. 위의 내비 앱 버튼을 이용하세요.</div>';
-    return head + steps + (r.mode === 'car' && r.source === 'kakao' ? `<p class="foot">경로·시간·통행료: 카카오모빌리티(실시간 교통 반영). 유류비는 설정의 연비·유가로 계산${r.taxi ? ` · 같은 길 택시비 약 ${won(r.taxi)}` : ''}. 주차비는 포함되지 않습니다.</p>` : '') + (r.mode === 'car' && r.source !== 'kakao' ? '<p class="foot">경로: OpenStreetMap · OSRM. 통행료는 유료도로 거리로 계산한 추정치(1종 승용차·한국도로공사 요금 기준)로, 민자고속도로·하이패스 할인·출퇴근 할인은 다를 수 있습니다. 주차비와 실시간 교통은 반영되지 않습니다.</p>' : '');
+    return head + steps + (r.mode === 'car' ? '<p class="foot">경로: OpenStreetMap · OSRM. 통행료는 유료도로 거리로 계산한 추정치(1종 승용차·한국도로공사 요금 기준)로, 민자고속도로·하이패스 할인·출퇴근 할인은 다를 수 있습니다. 주차비와 실시간 교통은 반영되지 않습니다.</p>' : '');
   }
   const items = [`<li class="n start"><b>${esc(st.o.name)}</b><small>출발</small></li>`];
   r.legs.forEach((Lg, i) => items.push(Lg.type === 'walk' ? walkHTML(r, i) : rideHTML(Lg)));
@@ -1279,7 +1224,7 @@ async function reroute(p) {
   try {
     const here = { name: '현재 위치', ...p };
     const r = G.r.mode === 'car' ? (await carRoutes(here, st.d))[0] : await walkRoute(here, st.d);
-    if (r.source !== 'estimate' && G.on) { prepTurns(r); G.r = r; G.i = 1; G.said.clear(); drawRoute(r, false); speak('경로를 다시 계산했습니다.'); }
+    if (r.source === 'osrm' && G.on) { prepTurns(r); G.r = r; G.i = 1; G.said.clear(); drawRoute(r, false); speak('경로를 다시 계산했습니다.'); }
   } catch {}
   G.busy = false;
 }
@@ -1411,16 +1356,7 @@ async function kakaoDiag() {
   }
   if (ks === sv.Status.ERROR) log('→ 검색이 거부됨: 사이트 도메인 등록 또는 카카오맵 사용 설정을 확인하세요');
   await odsayDiag(log);
-  await naviDiag(log);
   $('#kakaoTest').disabled = false;
-}
-async function naviDiag(log) {
-  log('\n[카카오 길찾기 · 승용차] REST 키 ' + (S.kakao ? S.kakao.slice(0, 4) + '…' + S.kakao.slice(-4) : '없음 → 기본 경로 서버(OSRM) 사용'));
-  if (!S.kakao) return;
-  try {
-    const r = await kakaoNavi({ lat: 37.5547, lng: 126.9707 }, { lat: 37.4979, lng: 127.0276 }, false);
-    log(`✓ 서울역→강남역 ${fmtMin(r[0].time)} · ${fmtDist(r[0].distM)} · 통행료 ${won(r[0].toll)}`);
-  } catch (e) { log('✗ ' + e.message + '\n→ REST 키 확인, 또는 카카오 데브톡(카카오내비)에서 길찾기 API 사용 권한을 신청해야 할 수 있습니다'); }
 }
 async function odsayDiag(log) {
   log('\n[ODsay 대중교통] 키 ' + (odsayKey() ? odsayKey().slice(0, 4) + '…' + odsayKey().slice(-4) + (S.odsay ? ' (설정)' : ' (앱 기본)') : '없음'));
