@@ -275,3 +275,4 @@ body.mapx .fab{bottom:calc(24px + var(--safe-b))}
 .wsteps{margin:6px 0 4px;padding-left:20px;color:var(--ink)}
 .wsteps li{padding:2px 0}.wsteps small{display:inline;color:var(--sub)}
 .tl .lg .mini{margin-top:6px}
+.where .ghost{margin-top:8px}

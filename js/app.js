@@ -7,7 +7,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('bg.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('bg.' + k, JSON.stringify(v)); } catch {} }
 };
-const APP_VER = '2026.12.07b';
+const APP_VER = '2026.12.07c';
 const DEF = { odsay: '', kakaojs: '', kakao: '', kmpl: 12, fuel: 1700, tol: 0, voice: true };
 const S = Object.assign({}, DEF, store.get('settings', {}));
 // 카카오 JavaScript 키: 설정에 넣은 키 → 없으면 앱 기본 키(js/config.js)
@@ -241,7 +241,7 @@ function doorSide(Lg) {
   return hit ? hit[3] : null;
 }
 
-async function odsayRoutes(o, d) {
+async function odsayRaw(o, d) {
   const url = `https://api.odsay.com/v1/api/searchPubTransPathT?lang=0&OPT=0&SX=${o.lng}&SY=${o.lat}&EX=${d.lng}&EY=${d.lat}&apiKey=${encodeURIComponent(odsayKey())}`;
   const j = await getJSON(url);
   if (j.error) {
@@ -252,7 +252,58 @@ async function odsayRoutes(o, d) {
     err.known = code === '-98';
     throw err;
   }
-  return (j.result?.path || []).map(p => normOdsay(p, o, d));
+  return j.result?.path || [];
+}
+// 도시간(기차·고속·시외버스·항공) 경로: ODsay는 터미널↔터미널만 주므로 출발지→터미널, 터미널→도착지를 따로 찾아 붙임
+const isInter = p => p.pathType >= 11 || (p.subPath || []).some(s => s.trafficType >= 4);
+async function odsayRoutes(o, d) {
+  const paths = await odsayRaw(o, d);
+  const city = paths.filter(p => !isInter(p)).map(p => normOdsay(p, o, d));
+  const inter = await Promise.all(paths.filter(isInter).slice(0, 4).map(p => connectInter(normOdsay(p, o, d), o, d).catch(() => null)));
+  return [...city, ...inter.filter(Boolean)];
+}
+// 택시 요금(대략): 기본 4,800원(1.6km) + 131m당 100원
+const taxiFare = m => Math.round((4800 + Math.max(0, m - 1600) / 131 * 100) / 100) * 100;
+const cityCache = new Map();
+function cityLeg(a, b) {
+  const k = [a.lat, a.lng, b.lat, b.lng].map(x => (+x).toFixed(4)).join();
+  if (!cityCache.has(k)) cityCache.set(k, cityLegRaw(a, b).catch(e => { cityCache.delete(k); throw e; }));
+  return cityCache.get(k);
+}
+// 시내 구간: 가장 빠른 대중교통 → 없거나 걷는 게 나으면 도보(2km까지) → 그보다 멀면 택시
+async function cityLegRaw(a, b) {
+  const D = dist(a, b);
+  if (D < 60) return { legs: [], time: 0, cost: 0 };
+  let best = null;
+  if (D > 700) {
+    try {
+      best = (await odsayRaw(a, b)).filter(p => !isInter(p)).map(p => normOdsay(p, a, b)).sort((x, y) => x.time - y.time || (x.cost ?? 0) - (y.cost ?? 0))[0] || null;
+    } catch {}
+  }
+  if (best && !(D <= 2000 && best.time >= D * 1.3 / 70)) return { legs: best.legs, time: best.time, cost: best.cost || 0 };
+  if (D <= 2000) {
+    const w = await walkRoute(a, b);
+    return { legs: [{ type: 'walk', min: w.time, distM: w.distM, geom: w.geom, steps: w.steps.length ? w.steps : undefined }], time: w.time, cost: 0 };
+  }
+  let c;
+  try { c = (await osrm('car', a, b, false))[0]; } catch { c = { distM: D * 1.35, sec: D * 1.35 / 1000 / 30 * 3600, geom: [[a.lat, a.lng], [b.lat, b.lng]] }; }
+  const min = Math.round(c.sec / 60) + 3, from = { name: a.name, lat: a.lat, lng: a.lng }, to = { name: b.name, lat: b.lat, lng: b.lng };
+  return { legs: [{ type: 'taxi', min, distM: c.distM, cost: taxiFare(c.distM), names: ['택시'], color: '#e0a100', count: 1, from, to, stops: [from, to], geom: c.geom }], time: min, cost: taxiFare(c.distM) };
+}
+async function connectInter(r, o, d) {
+  const rides = r.legs.filter(l => l.type !== 'walk');
+  if (!rides.length) return null;
+  const ends = [o, ...rides.map(l => l.to)], starts = [...rides.map(l => l.from), d];
+  const gaps = await Promise.all(starts.map((s, i) => cityLeg(ends[i], s)));
+  const legs = [];
+  gaps.forEach((g, i) => { legs.push(...g.legs.map(l => ({ ...l }))); if (rides[i]) legs.push(rides[i]); });
+  fixTransfers(legs); linkWalks(legs, o, d);
+  const ws = legs.filter(l => l.type === 'walk');
+  return { ...r, legs, inter: true,
+    time: gaps.reduce((a, g) => a + g.time, 0) + rides.reduce((a, l) => a + l.min, 0),
+    cost: (r.cost ?? 0) + gaps.reduce((a, g) => a + g.cost, 0),
+    walkM: ws.reduce((a, l) => a + l.distM, 0), walkMin: ws.reduce((a, l) => a + l.min, 0),
+    transfers: legs.filter(l => l.type !== 'walk').length - 1 };
 }
 function normOdsay(p, o, d) {
   const legs = [];
@@ -270,7 +321,7 @@ function normOdsay(p, o, d) {
     if (sub) { kind = 'subway'; color = subColor(lane[0]?.subwayCode); names = lane.map(l => l.name.replace(/^수도권\s*/, '')); }
     else if (bus) { kind = 'bus'; color = busInfo(lane[0]?.type)[1]; names = lane.map(l => `${busInfo(l.type)[0]} ${l.busNo}`); }
     else { kind = 'rail'; color = '#4b5563'; names = lane.map(l => l.name || l.busNo).filter(Boolean); if (!names.length) names = [['', '', '', '', '기차', '고속버스', '시외버스', '항공'][tt] || '교통']; }
-    legs.push({ type: kind, min: s.sectionTime || 0, distM: s.distance || 0, count: s.stationCount || Math.max(1, stops.length - 1),
+    legs.push({ type: kind, inter: tt >= 4, tt, min: s.sectionTime || 0, distM: s.distance || 0, count: s.stationCount || Math.max(1, stops.length - 1),
       names, color, way: clean(s.way), wayCode: clean(s.wayCode), line: sub ? lineKey(names[0]) : null, door: sub ? parseDoor(s.door) : null,
       from, to, stops: stops.length >= 2 ? stops : [from, to] });
   }
@@ -286,7 +337,8 @@ function normOdsay(p, o, d) {
 function fixTransfers(legs) {
   for (let i = legs.length - 1; i >= 0; i--) {
     const L = legs[i], next = legs[i + 1];
-    if (L.type === 'walk' && !(L.distM > 0 || L.min > 0) && (i === 0 || !next)) legs.splice(i, 1);
+    if (L.type === 'walk' && next?.type === 'walk') { Object.assign(L, { min: L.min + next.min, distM: L.distM + next.distM, steps: undefined }); legs.splice(i + 1, 1); }
+    if (L.type === 'walk' && !(L.distM > 0 || L.min > 0) && (i === 0 || !legs[i + 1])) legs.splice(i, 1);
     else if (L.type !== 'walk' && next && next.type !== 'walk') legs.splice(i + 1, 0, { type: 'walk', min: 0, distM: 0 });
   }
   return legs;
@@ -294,15 +346,16 @@ function fixTransfers(legs) {
 // 도보 구간의 시작·끝을 앞뒤 승하차 지점(출구 포함)으로 채움
 function linkWalks(legs, o, d) {
   legs.forEach((L, i) => {
-    if (L.type !== 'walk') { L.geom = L.stops.map(s => [s.lat, s.lng]); if (L.side === undefined) L.side = doorSide(L); return; }
+    if (L.type !== 'walk') { if (L.type !== 'taxi') L.geom = L.stops.map(s => [s.lat, s.lng]); if (L.side === undefined) L.side = doorSide(L); return; }
     const prev = legs[i - 1], next = legs[i + 1];
     const a = prev ? (prev.to.exitPt || prev.to) : o, b = next ? (next.from.exitPt || next.from) : d;
     L.from = { name: prev ? prev.to.name : o.name, lat: a.lat, lng: a.lng };
     L.to = { name: next ? next.from.name : d.name, lat: b.lat, lng: b.lng };
-    L.toLabel = next ? (next.type === 'subway' ? `${next.from.name}${next.from.exit ? ' ' + next.from.exit + '번 출구' : ''}` : `${next.from.name} 정류장${next.from.ars ? ' (' + next.from.ars + ')' : ''}`) : d.name;
+    L.toLabel = !next ? d.name : next.type === 'subway' ? `${next.from.name}${next.from.exit ? ' ' + next.from.exit + '번 출구' : ''}`
+      : next.type === 'bus' ? `${next.from.name} 정류장${next.from.ars ? ' (' + next.from.ars + ')' : ''}` : next.from.name;
     L.transfer = !!(prev && next);
     L.same = L.transfer && L.distM < 30 && dist(a, b) < 80;  // 같은 역·정류장에서 갈아타기
-    L.geom = [[a.lat, a.lng], [b.lat, b.lng]];
+    if (!L.steps) L.geom = [[a.lat, a.lng], [b.lat, b.lng]];
   });
 }
 
@@ -870,7 +923,11 @@ async function search() {
 }
 async function transitRoutes(o, d, notes) {
   if (!odsayKey()) { notes.push({ demo: 1, text: '데모 경로입니다. 노선·요금은 실제와 다릅니다. 설정에 ODsay API 키를 넣으면 실제 버스·지하철 경로로 안내합니다.' }); return demoRoutes(o, d); }
-  try { return await odsayRoutes(o, d); }
+  try {
+    const rs = await odsayRoutes(o, d);
+    if (rs.some(r => r.inter)) notes.push({ text: '기차·고속·시외버스는 시간표대로 다녀서 기다리는 시간이 더해질 수 있습니다. 상세 화면에서 시간표를 확인하세요. 택시 구간 요금은 대략입니다.' });
+    return rs;
+  }
   catch (e) {
     if (e.known) { notes.push({ text: e.message }); return []; }
     notes.push({ err: 1, demo: 1, text: `실제 경로를 불러오지 못했습니다: ${e.message} 아래는 데모 경로입니다.` });
@@ -946,7 +1003,22 @@ function trainHTML(dr) {
   return `<div class="train" role="img" aria-label="${dr.car}번째 칸 ${dr.door}번 문"><span class="cg">${dr.car + 1}</span><span class="cr">${doors}</span><span class="cg">${dr.car > 1 ? dr.car - 1 : ''}</span><span class="fw">진행 방향</span></div>
     <small>앞에서 ${dr.car}번째 칸, 그 칸의 앞에서 ${dr.door}번째 문 (노란 문)</small>`;
 }
+const INTER_LINK = { 4: ['https://www.letskorail.com', '코레일 시간표·예매'], 5: ['https://www.kobus.co.kr', '고속버스 시간표·예매'], 6: ['https://txbus.t-money.co.kr', '시외버스 시간표·예매'] };
 function rideHTML(Lg) {
+  const zoomB = p => `<button class="mini" data-zoom="${p.lat},${p.lng}">지도에서 보기</button>`;
+  if (Lg.type === 'taxi') return `<li class="n" style="--c:${Lg.color}"><span class="tag">택시</span><b>${esc(Lg.from.name)}</b>
+      <div class="where"><div class="kv"><span>이유</span><b>대중교통이 없거나 걷기엔 멀어요</b></div><div class="kv"><span>요금</span><b>약 ${won(Lg.cost)} <small>거리 ${fmtDist(Lg.distM)}</small></b></div></div></li>
+    <li class="lg" style="--c:${Lg.color}">택시 약 ${fmtMin(Lg.min)}</li>
+    <li class="n" style="--c:${Lg.color}"><span class="tag off">하차</span><b>${esc(Lg.to.name)}</b></li>`;
+  if (Lg.inter) {
+    const lk = INTER_LINK[Lg.tt];
+    return `<li class="n" style="--c:${Lg.color}"><span class="tag">승차</span><b>${esc(Lg.from.name)}</b>
+      <div class="where"><span class="ln" style="--c:${Lg.color}">${esc(Lg.names[0])}</span>
+        <div class="kv"><span>출발</span><b>시간표대로 운행 · 출발 시각 확인</b></div>
+        ${lk ? `<a class="ghost" href="${lk[0]}" target="_blank" rel="noopener">${lk[1]}</a>` : ''}</div>${zoomB(Lg.from)}</li>
+    <li class="lg" style="--c:${Lg.color}">${esc(Lg.names[0])} · ${fmtMin(Lg.min)}${Lg.distM ? ' · ' + fmtDist(Lg.distM) : ''}</li>
+    <li class="n" style="--c:${Lg.color}"><span class="tag off">하차</span><b>${esc(Lg.to.name)}</b>${zoomB(Lg.to)}</li>`;
+  }
   const unit = Lg.type === 'bus' ? '정류장' : '역', sub = Lg.type === 'subway', wl = wayLabel(Lg), nx = Lg.stops[1]?.name;
   const many = Lg.names.length > 1 ? `<small>이 중 먼저 오는 것 타기: ${Lg.names.map(esc).join(', ')}</small>` : '';
   const zoom = p => `<button class="mini" data-zoom="${p.lat},${p.lng}">지도에서 보기</button>`;
@@ -986,7 +1058,7 @@ const arrowSVG = (s, c = 'currentColor') => {
 function walkHTML(r, i) {
   const Lg = r.legs[i], prev = r.legs[i - 1], next = r.legs[i + 1];
   if (Lg.same) {
-    const how = next.type === 'subway' ? `<b>${esc(next.names[0])}</b> 갈아타는 곳 표지를 따라 승강장으로 이동` : `같은 정류장에서 <b>${esc(next.names[0])}</b> 기다리기`;
+    const how = next.type === 'subway' ? `<b>${esc(next.names[0])}</b> 갈아타는 곳 표지를 따라 승강장으로 이동` : next.type === 'taxi' ? `<b>${esc(prev.to.name)}</b> 앞 택시 승강장에서 택시 타기` : `같은 정류장에서 <b>${esc(next.names[0])}</b> 기다리기`;
     return `<li class="lg walk xfer"><span class="xt">환승</span> ${esc(prev.to.name)}에서 갈아타기${Lg.min ? ' · 약 ' + fmtMin(Lg.min) : ''}
       <small>${esc(prev.names[0])} → ${esc(next.names[0])}</small><div class="xhow">${how}</div></li>`;
   }
@@ -1118,7 +1190,7 @@ function guideTransit(p, first) {
     const dd = p ? dist(p, Lg.to) : null, next = r.legs[G.i + 1];
     G.target = Lg.to; G.targetName = G.i === r.legs.length - 1 ? '목적지' : Lg.to.name;
     if (Lg.same) {
-      setNav('<span>환승</span>', `${next.names[0]}`, `${Lg.from.name}에서 갈아타세요`, next.type === 'subway' ? `${next.names[0]} 갈아타는 곳 표지를 따라가세요` : '같은 정류장에서 기다리세요', remain);
+      setNav('<span>환승</span>', `${next.names[0]}`, `${Lg.from.name}에서 갈아타세요`, next.type === 'subway' ? `${next.names[0]} 갈아타는 곳 표지를 따라가세요` : next.type === 'taxi' ? '택시 승강장에서 택시를 타세요' : '같은 정류장에서 기다리세요', remain);
       if (!G.said.has(G.i + 'w')) { G.said.add(G.i + 'w'); speak(`${Lg.from.name}에서 ${next.names[0].replace(/\(데모\)/, '')}으로 갈아타세요.`); }
       setTimeout(() => { if (G.on && G.r === r && r.legs[G.i] === Lg) advance(); }, 6000);
       return;
@@ -1141,7 +1213,7 @@ function guideTransit(p, first) {
     stops.forEach((s, j) => { const d = dist(p, s); if (d < best) { best = d; k = j; } });
     if (best < 600) G.k = Math.max(G.k, k);
   }
-  const left = stops.length - 1 - G.k, icon = `<span style="color:#fff;background:${Lg.color};width:100%;height:100%;display:grid;place-items:center;border-radius:14px">${Lg.type === 'bus' ? '버스' : Lg.type === 'subway' ? '지하철' : '승차'}</span>`;
+  const left = stops.length - 1 - G.k, icon = `<span style="color:#fff;background:${Lg.color};width:100%;height:100%;display:grid;place-items:center;border-radius:14px">${{ bus: '버스', subway: '지하철', taxi: '택시' }[Lg.type] || '승차'}</span>`;
   if (G.k === 0) {
     const nx = stops[1]?.name, wl = wayLabel(Lg);
     setNav(icon, `${Lg.names[0]}`, `${Lg.from.name}에서 승차`,
