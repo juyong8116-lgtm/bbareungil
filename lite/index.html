@@ -58,7 +58,8 @@ button{min-height:44px;border-radius:10px;border:1px solid var(--line);backgroun
 .wxg div{background:var(--bg);border-radius:8px;padding:6px 10px}
 .adv{margin-top:8px;font-size:14px;font-weight:500}
 .mini2{min-height:36px;padding:0 10px;font-size:13px}
-#map{height:360px;border-radius:12px;overflow:hidden;margin-top:8px;position:relative;background:var(--bg)}
+#map.big{height:calc(100vh - 190px);min-height:420px}
+#map{height:360px;transition:height .2s;border-radius:12px;overflow:hidden;margin-top:8px;position:relative;background:var(--bg)}
 .mi{margin-top:8px;font-size:15px;padding:10px 12px;border-radius:10px;background:var(--pri-bg);color:var(--pri);font-weight:500}
 .me{width:26px;height:26px;position:relative}
 .me i{position:absolute;left:5px;top:5px;width:16px;height:16px;border-radius:50%;background:#1f5fbf;border:3px solid #fff;box-shadow:0 0 0 6px rgba(31,95,191,.25)}
@@ -107,12 +108,13 @@ button{min-height:44px;border-radius:10px;border:1px solid var(--line);backgroun
 </div>
 
 <div class="box wx" id="mapBox">
-  <div class="wxh"><b>방향 지도</b><button type="button" class="mini2" id="mapBtn">🧭 열기</button></div>
+  <div class="wxh"><b>방향 지도</b><span style="display:flex;gap:6px"><button type="button" class="mini2" id="mapSize" hidden>⤢ 크게</button><button type="button" class="mini2" id="mapBtn">🧭 열기</button></span></div>
   <div class="sm" id="mapHint" style="margin-top:6px">내가 바라보는 방향이 위로 오도록 지도가 돌아갑니다. 역에서 나와 길을 찾을 때 쓰세요.</div>
   <div id="mapWrap" hidden>
     <div id="map"></div>
     <div class="seg"><button type="button" id="mHead" class="on">내 방향 위로</button><button type="button" id="mNorth">북쪽 위로</button><button type="button" id="mMe">내 위치로</button></div>
     <div class="mi" id="mapInfo">위치와 방향 확인 중…</div>
+    <div class="sm" style="margin-top:6px">두 손가락으로 벌리거나 오므리면 확대·축소, + − 버튼도 됩니다.</div>
   </div>
 </div>
 
@@ -289,9 +291,10 @@ function onOri(e){let h=null;if(typeof e.webkitCompassHeading==='number'&&!isNaN
  const so=(screen.orientation&&screen.orientation.angle)||(typeof window.orientation==='number'?window.orientation:0)||0;h=(h+so+360)%360;
  if(heading==null)heading=h;else{const d=((h-heading+540)%360)-180;heading=(heading+d*0.3+360)%360}tick()}
 function tick(){if(rafId)return;rafId=requestAnimationFrame(()=>{rafId=0;mapUpdate()})}
+let touching=0,touchEnd=0;const busy=()=>touching>0||Date.now()-touchEnd<600||(map&&map.isZooming&&map.isZooming());
 function mapUpdate(){if(!mapOpen)return;
- if(map&&mPos){const c=[mPos.lng,mPos.lat];if(meMk){meMk.setLngLat(c);if(heading!=null)meMk.setRotation(heading)}
-  const o={};if(follow)o.center=c;if(headUp&&heading!=null)o.bearing=heading;else if(!headUp)o.bearing=0;if(Object.keys(o).length)map.jumpTo(o);
+ if(map&&mPos){const c=[mPos.lng,mPos.lat];const hold=busy();if(meMk){meMk.setLngLat(c);if(heading!=null)meMk.setRotation(heading)}
+  const o={};if(follow)o.center=c;if(headUp&&heading!=null)o.bearing=heading;else if(!headUp)o.bearing=0;if(!hold&&Object.keys(o).length)map.jumpTo(o);if(hold)setTimeout(tick,650);
   if(dst&&map.getSource&&map.getSource('line'))map.getSource('line').setData({type:'Feature',geometry:{type:'LineString',coordinates:[c,[dst.lng,dst.lat]]}})}
  let t='';if(!mPos)t='내 위치를 찾는 중… 위치 권한을 허용해 주세요.';
  else if(!dst)t=heading==null?'도착지를 입력하면 방향과 거리가 나옵니다.':`지금 ${compWord(heading)}쪽을 보고 있어요. 도착지를 입력하면 방향을 알려드려요.`;
@@ -301,8 +304,9 @@ async function setDst(){const t=place('to');dst=null;if(!t)return;dst=t.lat?t:(G
  if(map&&dst){if(!dstMk){const el=document.createElement('div');el.className='dst';dstMk=new maplibregl.Marker({element:el})}dstMk.setLngLat([dst.lng,dst.lat]).addTo(map)}else if(dstMk)dstMk.remove();tick()}
 function setMode2(h){headUp=h;follow=true;$('mHead').classList.toggle('on',h);$('mNorth').classList.toggle('on',!h);tick()}
 $('mHead').onclick=()=>setMode2(true);$('mNorth').onclick=()=>setMode2(false);$('mMe').onclick=()=>{follow=true;tick()};
-function closeMap(){mapOpen=false;$('mapWrap').hidden=true;$('mapBtn').textContent='🧭 열기';window.removeEventListener('deviceorientationabsolute',onOri);window.removeEventListener('deviceorientation',onOri);if(mWatch!=null){navigator.geolocation.clearWatch(mWatch);mWatch=null}}
-$('mapBtn').onclick=()=>{if(mapOpen)return closeMap();
+function closeMap(){mapOpen=false;$('mapSize').hidden=true;$('mapWrap').hidden=true;$('mapBtn').textContent='🧭 열기';window.removeEventListener('deviceorientationabsolute',onOri);window.removeEventListener('deviceorientation',onOri);if(mWatch!=null){navigator.geolocation.clearWatch(mWatch);mWatch=null}}
+$('mapSize').onclick=()=>{const b=$('map').classList.toggle('big');$('mapSize').textContent=b?'⤡ 작게':'⤢ 크게';setTimeout(()=>{try{map&&map.resize()}catch(e){}tick();if(b)$('mapBox').scrollIntoView({behavior:'smooth',block:'start'})},250)};
+$('mapBtn').onclick=()=>{if(mapOpen)return closeMap();$('mapSize').hidden=false;
  let perm=Promise.resolve('granted');try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function')perm=DeviceOrientationEvent.requestPermission().catch(()=>'denied')}catch(e){}
  mapOpen=true;$('mapWrap').hidden=false;$('mapBtn').textContent='닫기';$('mapInfo').textContent='위치와 방향 확인 중…';
  window.addEventListener('deviceorientationabsolute',onOri);window.addEventListener('deviceorientation',onOri);
@@ -311,7 +315,11 @@ $('mapBtn').onclick=()=>{if(mapOpen)return closeMap();
  setDst();
  if(!map)loadML().then(ok=>{if(!ok){$('map').innerHTML='<p class="sm" style="padding:12px">지도를 불러오지 못했어요. 인터넷 연결을 확인해 주세요. 방향과 거리 안내는 아래에 계속 나옵니다.</p>';return}
   try{const c=mPos?[mPos.lng,mPos.lat]:[126.978,37.5665];map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:c,zoom:16.5,attributionControl:{compact:true}});
-   map.on('dragstart',()=>{follow=false});map.on('rotatestart',e=>{if(e.originalEvent){headUp=false;$('mHead').classList.remove('on');$('mNorth').classList.remove('on')}});
+   map.on('dragstart',()=>{follow=false});
+   try{map.touchZoomRotate.disableRotation();map.dragRotate.disable();map.keyboard.disableRotation&&map.keyboard.disableRotation()}catch(e){}
+   try{map.addControl(new maplibregl.NavigationControl({showCompass:false}),'top-right')}catch(e){}
+   const mc=$('map');mc.addEventListener('touchstart',()=>{touching++},{passive:true});
+   const te=()=>{touching=Math.max(0,touching-1);touchEnd=Date.now();tick()};mc.addEventListener('touchend',te,{passive:true});mc.addEventListener('touchcancel',te,{passive:true});map.on('rotatestart',e=>{if(e.originalEvent){headUp=false;$('mHead').classList.remove('on');$('mNorth').classList.remove('on')}});
    map.on('load',()=>{try{map.getStyle().layers.forEach(l=>{if(l.type==='symbol'&&map.getLayoutProperty(l.id,'text-field')!=null)map.setLayoutProperty(l.id,'text-field',['coalesce',['get','name:ko'],['get','name']])})}catch(e){}
     try{map.addSource('line',{type:'geojson',data:{type:'FeatureCollection',features:[]}});map.addLayer({id:'line',type:'line',source:'line',paint:{'line-color':'#b3261e','line-width':4,'line-dasharray':[1,1.5]}})}catch(e){}
     if(mPos&&!meMk)addMe();setDst()})}catch(e){$('map').innerHTML='<p class="sm" style="padding:12px">이 기기에서는 지도를 그릴 수 없어요. 방향과 거리 안내는 아래에 계속 나옵니다.</p>';map=null}});
