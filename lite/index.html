@@ -25,6 +25,10 @@ button{min-height:44px;border-radius:10px;border:1px solid var(--line);backgroun
 .fld+.fld{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .pin{width:12px;height:12px;border-radius:50%;flex:none}
 .fld input{flex:1;height:44px;border:0;background:transparent;font-size:17px;outline:none}
+.sug{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--card)}
+.sug li{padding:10px 12px;border-top:1px solid var(--line);cursor:pointer}.sug li:first-child{border-top:0}
+.sug li b{display:block;font-weight:500}.sug li span{font-size:12px;color:var(--sub)}
+.sug li.msg{cursor:default;font-size:13px;color:var(--sub)}
 .mini{width:44px;flex:none;font-size:18px}
 .tag{font-size:12px;color:var(--ok);white-space:nowrap}
 .modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
@@ -72,7 +76,9 @@ button{min-height:44px;border-radius:10px;border:1px solid var(--line);backgroun
 
 <form class="box" id="frm" autocomplete="off">
   <div class="fld"><span class="pin" style="background:var(--ok)"></span><input id="from" aria-label="출발지" placeholder="출발지 (비우면 현재 위치)"><span class="tag" id="fromTag"></span><button type="button" class="mini" id="swap" aria-label="출발지와 도착지 바꾸기">⇅</button></div>
+  <ul class="sug" id="sugF" hidden></ul>
   <div class="fld"><span class="pin" style="background:var(--bad)"></span><input id="to" aria-label="도착지" placeholder="도착지 (역·건물·주소)"><span class="tag" id="toTag"></span></div>
+  <ul class="sug" id="sugT" hidden></ul>
 </form>
 <div class="sm" id="toInfo" style="margin:6px 4px 0"></div>
 
@@ -97,7 +103,7 @@ button{min-height:44px;border-radius:10px;border:1px solid var(--line);backgroun
 <div class="box wx" id="wx">
   <div class="wxh"><b>도착지 날씨</b><span style="display:flex;gap:6px;align-items:center"><span class="sm">도착</span><input type="time" id="arr" aria-label="도착 예정 시각"><button type="button" class="mini2" id="reest" aria-label="도착 시각 다시 추정">↻</button></span></div>
   <div id="wxBody" class="sm" style="margin-top:8px">도착지를 입력하면 도착 시각의 날씨가 나옵니다.</div>
-  <div class="sm" style="margin-top:8px;font-size:12px">날씨: Open-Meteo · 위치 검색: Photon/Nominatim, © OpenStreetMap 기여자</div>
+  <div class="sm" style="margin-top:8px;font-size:12px">날씨: Open-Meteo · 위치 검색: 카카오 · Photon/Nominatim(© OpenStreetMap 기여자)</div>
 </div>
 
 <div class="box wx" id="mapBox">
@@ -149,7 +155,7 @@ function refresh(){
  const t=place('to'),f=place('from');
  $('goNaver').href=t?naverUrl(f,t):'#';$('goKakao').href=t?kakaoUrl(f,t):'#';$('goTmap').href=tmapUrl(t);
  $('tmNote').textContent=mode=='car'?'':'티맵은 자동차 길안내 화면으로 열립니다. 대중교통·도보는 네이버·카카오를 쓰세요.';
- $('toInfo').textContent=!t?'':t.osm?`📍 ${t.label||'위치 찾음'} (지도 데이터 검색)`:t.lat?'📍 저장한 위치':'📍 위치 찾는 중…';
+ $('toInfo').textContent=!t?'':t.osm?`📍 ${t.label||'위치 찾음'} (자동 검색 — 다르면 목록에서 골라 주세요)`:t.lat?`📍 ${t.label||'저장한 위치'}`:'📍 위치 찾는 중… (입력하면 아래 목록에서 고를 수 있어요)';
  document.querySelectorAll('.mode').forEach(b=>{b.classList.toggle('on',b.dataset.m==mode);b.setAttribute('aria-selected',String(b.dataset.m==mode))});tags()}
 $('goTmap').addEventListener('click',e=>{const t=place('to');if(!t){e.preventDefault();$('err').textContent='도착지를 입력하세요.';$('to').focus();return}
  if(!t.lat){e.preventDefault();$('err').textContent='티맵은 정확한 위치가 필요해요. 위치를 찾는 중이니 잠시 후 다시 누르거나, 자주 가는 곳에 "지금 위치로 저장"해 두세요.';wxSoon(0);return}
@@ -203,20 +209,41 @@ const dist=(a,b)=>{const r=Math.PI/180,dl=(b.lat-a.lat)*r,dg=(b.lng-a.lng)*r,x=M
 const pad=n=>String(n).padStart(2,'0');const hhmm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
 const WMO=c=>c==0?['☀️','맑음']:c<=1?['🌤️','대체로 맑음']:c<=2?['⛅','구름 조금']:c<=3?['☁️','흐림']:c<=48?['🌫️','안개']:c<=57?['🌦️','이슬비']:c<=67?['🌧️','비']:c<=77?['🌨️','눈']:c<=82?['🌦️','소나기']:c<=86?['🌨️','눈 소나기']:['⛈️','뇌우'];
 function wxSoon(ms){clearTimeout(wxT);wxT=setTimeout(()=>{weather();if(mapOpen)setDst()},ms??1200)}
-async function photon(q){const b=myPos?`&lat=${myPos.lat}&lon=${myPos.lng}`:'&lat=37.5665&lon=126.978';
- const r=await fetch(`https://photon.komoot.io/api/?q=${enc(q)}&limit=1${b}`);const j=await r.json();const f=j&&j.features&&j.features[0];
- if(!f)return null;const P=f.properties||{};const c=f.geometry.coordinates;
- if(Math.abs(c[1]-36)>3.5||Math.abs(c[0]-127.8)>3.5)return null;
- return {lat:+c[1],lng:+c[0],label:[P.name,P.city||P.county,P.district,P.street].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).slice(0,4).join(' · ')}}
-async function nomi(q){const r=await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=kr&accept-language=ko&q=${enc(q)}`);const j=await r.json();
- if(!Array.isArray(j)||!j[0])return null;const parts=String(j[0].display_name||'').split(',').map(x=>x.trim()).filter(Boolean);
- return {lat:+j[0].lat,lng:+j[0].lon,label:parts.slice(0,1).concat(parts.slice(1).reverse().filter(x=>!/^\d{5}$/.test(x)&&x!=='대한민국').slice(0,3)).join(' · ')}}
-async function geocode(name){if(GC[name])return GC[name];
- const qs=[name];if(/역$/.test(name)&&name.length>2)qs.push(name.slice(0,-1)+' 역',name.slice(0,-1));
- let g=null,fails=0,tries=0;
- for(const q of qs){for(const fn of [photon,nomi]){tries++;try{g=await fn(q)}catch(e){fails++}if(g)break}if(g)break}
- if(!g){if(fails===tries)throw 'net';return null}
- GC[name]=g;LS.set('v3-geo',GC);return g}
+const KAKAO_KEY='31802f1257577cacf35fef7598fc25c9';let kSDK=null,kFailAt=0;
+function loadKakao(){if(window.kakao&&kakao.maps&&kakao.maps.services)return Promise.resolve(true);if(kSDK)return kSDK;if(Date.now()-kFailAt<60000)return Promise.resolve(false);
+ kSDK=new Promise(res=>{let done=false;const fin=v=>{if(done)return;done=true;if(!v){kSDK=null;kFailAt=Date.now()}res(v)};
+  const sc=document.createElement('script');sc.src='https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&libraries=services&appkey='+KAKAO_KEY;
+  sc.onload=()=>{try{kakao.maps.load(()=>fin(!!(kakao.maps.services)))}catch(e){fin(false)}};sc.onerror=()=>fin(false);document.head.appendChild(sc);setTimeout(()=>fin(false),7000)});return kSDK}
+const bias=()=>myPos||{lat:37.5665,lng:126.978};
+async function kakaoList(q){if(!await loadKakao())throw 'kakao';const sv=kakao.maps.services,c=bias();
+ const kw=await new Promise(r=>new sv.Places().keywordSearch(q,(d,st)=>r(st===sv.Status.OK?d:st===sv.Status.ERROR?null:[]),{location:new kakao.maps.LatLng(c.lat,c.lng),size:8}));
+ const ad=await new Promise(r=>new sv.Geocoder().addressSearch(q,(d,st)=>r(st===sv.Status.OK?d:[])));
+ if(kw===null&&!ad.length)throw 'kakao';
+ const L=(kw||[]).map(p=>({name:p.place_name,addr:p.road_address_name||p.address_name,lat:+p.y,lng:+p.x}));
+ const A=ad.map(a=>({name:a.address_name,addr:'주소',lat:+a.y,lng:+a.x}));
+ return /\d/.test(q)&&/(로|길|동|가|리)\s*\d/.test(q)?[...A,...L]:[...L,...A]}
+async function photonList(q){const c=bias();const r=await fetch(`https://photon.komoot.io/api/?q=${enc(q)}&limit=6&lat=${c.lat}&lon=${c.lng}&bbox=124.5,33,131.9,38.7`);const j=await r.json();
+ return (j.features||[]).map(f=>{const P=f.properties||{},k=f.geometry.coordinates;return {name:P.name||q,addr:[P.state,P.city||P.county,P.district,P.street,P.housenumber].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(' '),lat:+k[1],lng:+k[0]}})}
+async function nomiList(q){const r=await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=kr&accept-language=ko&q=${enc(q)}`);const j=await r.json();
+ return (Array.isArray(j)?j:[]).map(x=>{const parts=String(x.display_name||'').split(',').map(t=>t.trim()).filter(t=>t&&!/^\d{5}$/.test(t)&&t!=='대한민국');return {name:x.name||parts[0]||q,addr:parts.slice(1).reverse().slice(0,3).join(' '),lat:+x.lat,lng:+x.lon}})}
+const SL={};async function searchList(q){if(SL[q]&&Date.now()-SL[q].at<600000)return SL[q].r;const r=await searchList0(q);if(r.list.length)SL[q]={r,at:Date.now()};return r}
+async function searchList0(q){let fails=0,tries=0;
+ tries++;try{const k=await kakaoList(q);if(k.length)return {list:k,src:'kakao'}}catch(e){fails++}
+ const qs=[q];if(/역$/.test(q)&&q.length>2)qs.push(q.slice(0,-1)+' 역',q.slice(0,-1));
+ for(const v of qs){for(const fn of [photonList,nomiList]){tries++;try{const l=await fn(v);if(l.length)return {list:l,src:'osm'}}catch(e){fails++}}}
+ if(fails===tries)throw 'net';return {list:[],src:'none'}}
+async function geocode(name){if(GC[name])return GC[name];const r=await searchList(name);const p=r.list[0];if(!p)return null;
+ const g={lat:p.lat,lng:p.lng,label:[p.name,p.addr].filter(Boolean).join(' · ')};GC[name]=g;LS.set('v3-geo',GC);return g}
+function hookSug(inp,ul,side){let t=0,seq=0;
+ $(inp).addEventListener('input',()=>{clearTimeout(t);const q=$(inp).value.trim();if(q.length<2){$(ul).hidden=true;return}
+  t=setTimeout(async()=>{const my=++seq;$(ul).innerHTML='<li class="msg">찾는 중…</li>';$(ul).hidden=false;let r;
+   try{r=await searchList(q)}catch(e){if(my===seq)$(ul).innerHTML='<li class="msg">검색 서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.</li>';return}
+   if(my!==seq)return;if(!r.list.length){$(ul).innerHTML='<li class="msg">찾는 곳이 없어요. 역·동네·도로명 주소로 적어 보세요. 네이버·카카오 버튼은 그대로 눌러도 검색됩니다.</li>';return}
+   $(ul).innerHTML=r.list.slice(0,6).map((p,i)=>`<li data-i="${i}"><b>${esc(p.name)}</b><span>${esc(p.addr||'')}</span></li>`).join('')+(r.src==='osm'?'<li class="msg">OpenStreetMap 검색 결과</li>':'');
+   $(ul).querySelectorAll('li[data-i]').forEach(li=>li.onclick=()=>{const p=r.list[+li.dataset.i];$(inp).value=p.name;pick[side]={name:p.name,lat:p.lat,lng:p.lng,label:[p.name,p.addr].filter(Boolean).join(' · ')};
+    $(ul).hidden=true;$('err').textContent='';refresh();if(side==='to'){arrTouched=false;wxSoon(0)}})},450)});
+ $(inp).addEventListener('blur',()=>setTimeout(()=>{$(ul).hidden=true},250))}
+hookSug('from','sugF','from');hookSug('to','sugT','to');
 function getPos(){return new Promise((res,rej)=>{if(myPos&&Date.now()-myPos.t<300000)return res(myPos);if(!navigator.geolocation)return rej();
  navigator.geolocation.getCurrentPosition(p=>{myPos={lat:p.coords.latitude,lng:p.coords.longitude,t:Date.now()};res(myPos)},rej,{timeout:10000,maximumAge:300000})})}
 async function estimate(g){let o=place('from');o=o&&o.lat?o:null;if(!o){try{o=await getPos()}catch(e){}}
