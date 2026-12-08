@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="빠른길">
+<meta name="theme-color" content="#1f5fbf">
+<title>빠른길</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f8;--card:#fff;--ink:#14181d;--sub:#5b6470;--line:#e1e5ea;--pri:#1f5fbf;--pri-bg:#e6eefb;--ok:#2f7a1f;--bad:#b3261e;--nv:#03a94f;--kk:#fee500}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#1a1e24;--ink:#eef1f4;--sub:#9aa4b0;--line:#2a3038;--pri:#5b9cf0;--pri-bg:#16263d;--ok:#7cc46a;--bad:#f08a84}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans KR",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+.app{max-width:480px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 28px)}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+.sm{font-size:13px;color:var(--sub)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
+.err{font-size:14px;color:var(--bad);margin-top:6px;min-height:20px}
+.logo{font-size:22px;font-weight:700;color:var(--pri);display:flex;gap:6px;align-items:center;margin-bottom:12px}
+.fld{display:flex;align-items:center;gap:10px}
+.fld+.fld{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.pin{width:12px;height:12px;border-radius:50%;flex:none}
+.fld input{flex:1;height:44px;border:0;background:transparent;font-size:17px;outline:none}
+.mini{width:44px;flex:none;font-size:18px}
+.tag{font-size:12px;color:var(--ok);white-space:nowrap}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.mode{color:var(--sub);font-weight:500}.mode.on{background:var(--pri-bg);color:var(--pri);border-color:var(--pri)}
+.go{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;margin-top:10px;height:54px;border-radius:12px;border:0;font-size:17px;font-weight:700;text-decoration:none}
+.nv{background:var(--nv);color:#fff}.tm{background:#2b2f6b;color:#fff}.kk{background:var(--kk);color:#191919}
+.favs{margin-top:14px}
+.fh{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.lnk{min-height:36px;padding:0 10px;font-size:14px;border:0;background:transparent;color:var(--pri);font-weight:500}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:none}
+.chip{flex:none;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:54px;padding:6px 14px;border-radius:12px;text-align:left;max-width:170px}
+.chip b{font-size:15px;white-space:nowrap}.chip span{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:142px}
+.chip.sel{border:2px solid var(--pri)}.chip.ed b{color:var(--bad)}.chip.add{border-style:dashed;color:var(--pri);align-items:center}
+.fp{margin-top:8px;padding:12px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
+.fp input{width:100%;height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:transparent;font-size:16px;margin-top:6px}
+.qk{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}.qk button{min-height:36px;padding:0 12px;font-size:14px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.bp{background:var(--pri);color:#fff;border-color:var(--pri);font-weight:700}
+.bd{background:var(--bad);color:#fff;border-color:var(--bad);font-weight:700}
+.wx{margin-top:12px}
+.wxh{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.wxh input{height:40px;border:1px solid var(--line);border-radius:10px;padding:0 8px;background:transparent;font-size:16px}
+.wxm{display:flex;align-items:center;gap:12px;margin-top:10px}
+.wxi{font-size:44px;line-height:1}
+.wxt{font-size:30px;font-weight:700;line-height:1.1}
+.wxg{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;font-size:14px}
+.wxg div{background:var(--bg);border-radius:8px;padding:6px 10px}
+.adv{margin-top:8px;font-size:14px;font-weight:500}
+.mini2{min-height:36px;padding:0 10px;font-size:13px}
+#map{height:360px;border-radius:12px;overflow:hidden;margin-top:8px;position:relative;background:var(--bg)}
+.mi{margin-top:8px;font-size:15px;padding:10px 12px;border-radius:10px;background:var(--pri-bg);color:var(--pri);font-weight:500}
+.me{width:26px;height:26px;position:relative}
+.me i{position:absolute;left:5px;top:5px;width:16px;height:16px;border-radius:50%;background:#1f5fbf;border:3px solid #fff;box-shadow:0 0 0 6px rgba(31,95,191,.25)}
+.me b{position:absolute;left:4px;top:-16px;width:0;height:0;border-left:9px solid transparent;border-right:9px solid transparent;border-bottom:18px solid rgba(31,95,191,.85)}
+.dst{width:16px;height:16px;border-radius:50%;background:#b3261e;border:3px solid #fff}
+.seg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-top:8px}.seg button{min-height:40px;font-size:14px}.seg .on{background:var(--pri-bg);color:var(--pri);border-color:var(--pri)}
+.tip{margin-top:18px;padding:12px 14px;border-radius:12px;background:var(--pri-bg);font-size:14px}
+.tip b{color:var(--pri)}
+.tip ul{margin:6px 0 0;padding-left:18px}
+</style>
+</head>
+<body>
+<div class="app">
+<div class="logo"><svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><circle cx="6" cy="20" r="4" fill="currentColor"/><circle cx="20" cy="6" r="4" fill="currentColor"/><path d="M6 20 C6 12 20 14 20 6" stroke="currentColor" stroke-width="2.5" fill="none" stroke-dasharray="3 3"/></svg>빠른길</div>
+
+<form class="box" id="frm" autocomplete="off">
+  <div class="fld"><span class="pin" style="background:var(--ok)"></span><input id="from" aria-label="출발지" placeholder="출발지 (비우면 현재 위치)"><span class="tag" id="fromTag"></span><button type="button" class="mini" id="swap" aria-label="출발지와 도착지 바꾸기">⇅</button></div>
+  <div class="fld"><span class="pin" style="background:var(--bad)"></span><input id="to" aria-label="도착지" placeholder="도착지 (역·건물·주소)"><span class="tag" id="toTag"></span></div>
+</form>
+<div class="sm" id="toInfo" style="margin:6px 4px 0"></div>
+
+<div class="favs">
+  <div class="fh"><b style="font-size:15px">자주 가는 곳</b><button type="button" class="lnk" id="fedit">편집</button></div>
+  <div class="chips" id="chips"></div>
+  <div id="fpanel"></div>
+</div>
+
+<div class="modes" role="tablist">
+  <button class="mode on" data-m="public">대중교통</button>
+  <button class="mode" data-m="car">승용차</button>
+  <button class="mode" data-m="walk">도보</button>
+</div>
+
+<a class="go nv" id="goNaver" href="#">네이버지도로 길찾기</a>
+<a class="go kk" id="goKakao" href="#">카카오맵으로 길찾기</a>
+<a class="go tm" id="goTmap" href="#">티맵으로 길찾기</a>
+<div class="sm" id="tmNote" style="margin-top:4px"></div>
+<div class="err" id="err" role="alert"></div>
+
+<div class="box wx" id="wx">
+  <div class="wxh"><b>도착지 날씨</b><span style="display:flex;gap:6px;align-items:center"><span class="sm">도착</span><input type="time" id="arr" aria-label="도착 예정 시각"><button type="button" class="mini2" id="reest" aria-label="도착 시각 다시 추정">↻</button></span></div>
+  <div id="wxBody" class="sm" style="margin-top:8px">도착지를 입력하면 도착 시각의 날씨가 나옵니다.</div>
+  <div class="sm" style="margin-top:8px;font-size:12px">날씨: Open-Meteo · 위치 검색: Photon/Nominatim, © OpenStreetMap 기여자</div>
+</div>
+
+<div class="box wx" id="mapBox">
+  <div class="wxh"><b>방향 지도</b><button type="button" class="mini2" id="mapBtn">🧭 열기</button></div>
+  <div class="sm" id="mapHint" style="margin-top:6px">내가 바라보는 방향이 위로 오도록 지도가 돌아갑니다. 역에서 나와 길을 찾을 때 쓰세요.</div>
+  <div id="mapWrap" hidden>
+    <div id="map"></div>
+    <div class="seg"><button type="button" id="mHead" class="on">내 방향 위로</button><button type="button" id="mNorth">북쪽 위로</button><button type="button" id="mMe">내 위치로</button></div>
+    <div class="mi" id="mapInfo">위치와 방향 확인 중…</div>
+  </div>
+</div>
+
+<div class="tip">
+  <b>이렇게 쓰세요</b>
+  <ul>
+    <li>경로 계산은 네이버지도·카카오맵·티맵 앱이 합니다. 횟수 제한·요금·키 설정이 없습니다. 세 앱 결과를 비교해 가장 빠른 길을 고르세요.</li>
+    <li>도착지 아래 📍에 찾은 위치가 나옵니다. 엉뚱한 곳이면 이름을 더 구체적으로(예: 왕십리역 → 왕십리역 2호선) 적어 주세요.</li>
+    <li>지도 앱 대중교통 결과에서 <b>최소시간</b> 순으로 보면 가장 빠른 길이 맨 위에 옵니다. 요금·도보시간·승하차 위치·빠른 하차 문도 앱이 함께 보여줍니다.</li>
+    <li>방향 지도는 처음 열 때 사파리가 "동작 및 방향" 접근을 물어봅니다. <b>허용</b>해야 지도가 돌아갑니다.</li>
+    <li>도착 시각은 거리로 대략 추정한 값입니다. 지도 앱에 나온 도착 시각으로 고치면 그 시각의 날씨로 바뀝니다.</li>
+    <li>자주 가는 곳을 그 장소에서 <b>"지금 위치로 저장"</b>하면, 다음부터 버튼 한 번에 바로 경로가 열립니다. 이름만 저장한 곳은 지도 앱에서 검색 결과가 먼저 뜨니 <b>길찾기</b>를 한 번 더 누르세요.</li>
+  </ul>
+</div>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const APP=location.host||'bbareungil';
+let mode=LS.get('v3-mode','public'),favs=LS.get('v3-favs',[]),fedit=false,fsel=-1,fform=false;
+let pick={from:null,to:null};
+const enc=encodeURIComponent;
+
+function tags(){$('fromTag').textContent=pick.from?'저장 위치':'';$('toTag').textContent=pick.to?'저장 위치':''}
+function place(side){const v=$(side).value.trim();if(pick[side]&&pick[side].name==v)return pick[side];if(!v)return null;
+ const g=(typeof GC!=='undefined')&&GC[v];return g?{name:v,lat:g.lat,lng:g.lng,osm:true,label:g.label||''}:{name:v}}
+function tmapUrl(t){return t&&t.lat?`tmap://route?rGoName=${enc(t.name)}&rGoX=${t.lng}&rGoY=${t.lat}`:'#'}
+
+function naverUrl(f,t){
+ if(t.lat){let u=`nmap://route/${mode}?dlat=${t.lat}&dlng=${t.lng}&dname=${enc(t.name)}`;if(f&&f.lat)u+=`&slat=${f.lat}&slng=${f.lng}&sname=${enc(f.name)}`;return u+`&appname=${enc(APP)}`}
+ return `nmap://search?query=${enc(t.name)}&appname=${enc(APP)}`}
+function kakaoUrl(f,t){
+ const by={public:'PUBLICTRANSIT',car:'CAR',walk:'FOOT'}[mode];
+ if(t.lat){let u=`kakaomap://route?ep=${t.lat},${t.lng}&by=${by}`;if(f&&f.lat)u=`kakaomap://route?sp=${f.lat},${f.lng}&ep=${t.lat},${t.lng}&by=${by}`;return u}
+ return `kakaomap://search?q=${enc(t.name)}`}
+function refresh(){
+ const t=place('to'),f=place('from');
+ $('goNaver').href=t?naverUrl(f,t):'#';$('goKakao').href=t?kakaoUrl(f,t):'#';$('goTmap').href=tmapUrl(t);
+ $('tmNote').textContent=mode=='car'?'':'티맵은 자동차 길안내 화면으로 열립니다. 대중교통·도보는 네이버·카카오를 쓰세요.';
+ $('toInfo').textContent=!t?'':t.osm?`📍 ${t.label||'위치 찾음'} (지도 데이터 검색)`:t.lat?'📍 저장한 위치':'📍 위치 찾는 중…';
+ document.querySelectorAll('.mode').forEach(b=>{b.classList.toggle('on',b.dataset.m==mode);b.setAttribute('aria-selected',String(b.dataset.m==mode))});tags()}
+$('goTmap').addEventListener('click',e=>{const t=place('to');if(!t){e.preventDefault();$('err').textContent='도착지를 입력하세요.';$('to').focus();return}
+ if(!t.lat){e.preventDefault();$('err').textContent='티맵은 정확한 위치가 필요해요. 위치를 찾는 중이니 잠시 후 다시 누르거나, 자주 가는 곳에 "지금 위치로 저장"해 두세요.';wxSoon(0);return}
+ LS.set('v3-last',{to:$('to').value,pick:pick.to})});
+['goNaver','goKakao'].forEach(id=>$(id).addEventListener('click',e=>{
+ if(!$('to').value.trim()){e.preventDefault();$('err').textContent='도착지를 입력하세요.';$('to').focus();return}
+ if($('from').value.trim()&&!place('from').lat)$('err').textContent='출발지는 저장 위치가 아니라서 지도 앱에서 현재 위치로 시작될 수 있어요. 앱에서 출발지를 바꿔 주세요.';
+ LS.set('v3-last',{to:$('to').value,pick:pick.to})}));
+['from','to'].forEach(id=>$(id).addEventListener('input',()=>{$('err').textContent='';refresh();wxSoon()}));
+$('frm').onsubmit=e=>{e.preventDefault();$('goNaver').click()};
+$('swap').onclick=()=>{const a=$('from').value,b=pick.from;$('from').value=$('to').value;pick.from=pick.to;$('to').value=a;pick.to=b;refresh()};
+document.querySelectorAll('.mode').forEach(b=>b.onclick=()=>{mode=b.dataset.m;LS.set('v3-mode',mode);refresh();if(!arrTouched)wxSoon(100)});
+
+/* 자주 가는 곳 */
+function saveFavs(){LS.set('v3-favs',favs)}
+function here(){return new Promise((res,rej)=>{if(!navigator.geolocation)return rej('이 브라우저는 위치를 지원하지 않아요.');
+ navigator.geolocation.getCurrentPosition(p=>res({lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6),acc:Math.round(p.coords.accuracy)}),
+  e=>rej(e.code==1?'위치 권한이 꺼져 있어요. 아이폰 설정 → 개인정보 보호 → 위치 서비스 → Safari 웹 사이트를 "앱 사용 중"으로 바꿔 주세요.':'현재 위치를 찾지 못했어요. 잠시 후 다시 해 보세요.'),{enableHighAccuracy:true,timeout:15000,maximumAge:0})})}
+function renderFavs(){
+ $('chips').innerHTML=favs.map((f,k)=>`<button type="button" class="chip${fsel==k?' sel':''}${fedit?' ed':''}" data-f="${k}"><b>${fedit?'✕ ':''}${esc(f.name)}</b><span>${f.lat?'📍 ':''}${esc(f.place)}</span></button>`).join('')+(fedit?'':`<button type="button" class="chip add" id="fadd"><b>+ 추가</b></button>`);
+ $('fedit').textContent=fedit?'완료':'편집';$('fedit').hidden=!favs.length&&!fedit;
+ let p='';
+ if(fform)p=`<div class="fp"><div style="font-weight:500">자주 가는 곳 저장</div>
+  <input id="fn" maxlength="12" placeholder="이름 (집, 회사)" aria-label="이름" value="${esc(fform.name)}">
+  <div class="qk">${['집','회사','학교','병원'].map(n=>`<button type="button" data-q="${n}">${n}</button>`).join('')}</div>
+  <input id="fpl" maxlength="40" placeholder="장소 이름 (역·건물·주소)" aria-label="장소" value="${esc(fform.place)}">
+  <div class="err" id="ferr"></div>
+  <button type="button" id="fhere" style="width:100%;margin-top:4px">📍 지금 위치로 저장 (그 장소에 있을 때)</button>
+  <div class="row2"><button type="button" id="fcan">취소</button><button type="button" class="bp" id="fsave">이름으로 저장</button></div></div>`;
+ else if(fsel>=0&&favs[fsel]){const f=favs[fsel];p=fedit?`<div class="fp"><div>「${esc(f.name)}」을(를) 지울까요?</div><div class="row2"><button type="button" id="fno">취소</button><button type="button" class="bd" id="fdel">삭제</button></div></div>`
+  :`<div class="fp"><div><b>${esc(f.name)}</b> <span class="sm">${esc(f.place)}${f.lat?' · 저장 위치':''}</span></div><div class="row2"><button type="button" id="fasF">출발지로</button><button type="button" class="bp" id="fasT">도착지로</button></div></div>`}
+ $('fpanel').innerHTML=p;
+ document.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{const k=+b.dataset.f;fform=false;fsel=fsel==k?-1:k;renderFavs()});
+ if($('fadd'))$('fadd').onclick=()=>{fsel=-1;fform=fform?false:{name:'',place:$('to').value.trim()};renderFavs();if(fform)$('fn').focus()};
+ if(fform){const keep=()=>{fform={name:$('fn').value,place:$('fpl').value};$('ferr').textContent=''};$('fn').oninput=keep;$('fpl').oninput=keep;
+  document.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{$('fn').value=b.dataset.q;if(!$('fpl').value)$('fpl').value=b.dataset.q;keep()});
+  $('fcan').onclick=()=>{fform=false;renderFavs()};
+  const put=item=>{const k=favs.findIndex(f=>f.name==item.name);if(k>=0)favs[k]=item;else{if(favs.length>=20){$('ferr').textContent='20곳까지 저장할 수 있어요.';return false}favs.push(item)}saveFavs();fform=false;renderFavs();return true};
+  $('fsave').onclick=()=>{const n=$('fn').value.trim(),pl=$('fpl').value.trim();if(!n){$('ferr').textContent='이름을 입력하세요.';return}if(!pl){$('ferr').textContent='장소 이름을 입력하세요.';return}put({name:n,place:pl})};
+  $('fhere').onclick=async()=>{const n=$('fn').value.trim();if(!n){$('ferr').textContent='이름을 먼저 입력하세요.';return}
+   $('ferr').textContent='현재 위치 확인 중…';try{const g=await here();put({name:n,place:$('fpl').value.trim()||n,lat:g.lat,lng:g.lng})}catch(e){$('ferr').textContent=e}}}
+ const use=side=>{const f=favs[fsel];$(side).value=f.place;pick[side]=f.lat?{name:f.place,lat:f.lat,lng:f.lng}:null;fsel=-1;renderFavs();refresh();wxSoon(100)};
+ if($('fasF'))$('fasF').onclick=()=>use('from');if($('fasT'))$('fasT').onclick=()=>use('to');
+ if($('fno'))$('fno').onclick=()=>{fsel=-1;renderFavs()};
+ if($('fdel'))$('fdel').onclick=()=>{favs.splice(fsel,1);fsel=-1;if(!favs.length)fedit=false;saveFavs();renderFavs()}}
+$('fedit').onclick=()=>{fedit=!fedit;fsel=-1;fform=false;renderFavs()};
+
+/* 도착지 날씨 */
+const GC=LS.get('v3-geo',{});let arrTouched=false,wxT=0,wxSeq=0,fc=null,fcKey='',estNote='',myPos=null;
+const dist=(a,b)=>{const r=Math.PI/180,dl=(b.lat-a.lat)*r,dg=(b.lng-a.lng)*r,x=Math.sin(dl/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dg/2)**2;return 2*6371000*Math.asin(Math.sqrt(x))};
+const pad=n=>String(n).padStart(2,'0');const hhmm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
+const WMO=c=>c==0?['☀️','맑음']:c<=1?['🌤️','대체로 맑음']:c<=2?['⛅','구름 조금']:c<=3?['☁️','흐림']:c<=48?['🌫️','안개']:c<=57?['🌦️','이슬비']:c<=67?['🌧️','비']:c<=77?['🌨️','눈']:c<=82?['🌦️','소나기']:c<=86?['🌨️','눈 소나기']:['⛈️','뇌우'];
+function wxSoon(ms){clearTimeout(wxT);wxT=setTimeout(()=>{weather();if(mapOpen)setDst()},ms??1200)}
+async function photon(q){const b=myPos?`&lat=${myPos.lat}&lon=${myPos.lng}`:'&lat=37.5665&lon=126.978';
+ const r=await fetch(`https://photon.komoot.io/api/?q=${enc(q)}&limit=1${b}`);const j=await r.json();const f=j&&j.features&&j.features[0];
+ if(!f)return null;const P=f.properties||{};const c=f.geometry.coordinates;
+ if(Math.abs(c[1]-36)>3.5||Math.abs(c[0]-127.8)>3.5)return null;
+ return {lat:+c[1],lng:+c[0],label:[P.name,P.city||P.county,P.district,P.street].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).slice(0,4).join(' · ')}}
+async function nomi(q){const r=await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=kr&accept-language=ko&q=${enc(q)}`);const j=await r.json();
+ if(!Array.isArray(j)||!j[0])return null;const parts=String(j[0].display_name||'').split(',').map(x=>x.trim()).filter(Boolean);
+ return {lat:+j[0].lat,lng:+j[0].lon,label:parts.slice(0,1).concat(parts.slice(1).reverse().filter(x=>!/^\d{5}$/.test(x)&&x!=='대한민국').slice(0,3)).join(' · ')}}
+async function geocode(name){if(GC[name])return GC[name];
+ const qs=[name];if(/역$/.test(name)&&name.length>2)qs.push(name.slice(0,-1)+' 역',name.slice(0,-1));
+ let g=null,fails=0,tries=0;
+ for(const q of qs){for(const fn of [photon,nomi]){tries++;try{g=await fn(q)}catch(e){fails++}if(g)break}if(g)break}
+ if(!g){if(fails===tries)throw 'net';return null}
+ GC[name]=g;LS.set('v3-geo',GC);return g}
+function getPos(){return new Promise((res,rej)=>{if(myPos&&Date.now()-myPos.t<300000)return res(myPos);if(!navigator.geolocation)return rej();
+ navigator.geolocation.getCurrentPosition(p=>{myPos={lat:p.coords.latitude,lng:p.coords.longitude,t:Date.now()};res(myPos)},rej,{timeout:10000,maximumAge:300000})})}
+async function estimate(g){let o=place('from');o=o&&o.lat?o:null;if(!o){try{o=await getPos()}catch(e){}}
+ if(!o)return null;const km=dist(o,g)/1000*1.3;return Math.max(5,Math.round(mode=='walk'?km/4.5*60:mode=="car"?km/30*60+5:km/28*60+10))}
+function arrDate(){const v=$('arr').value;if(!v)return new Date();const [h,m]=v.split(':').map(Number);const d=new Date();d.setHours(h,m,0,0);if(d.getTime()<Date.now()-3600e3)d.setDate(d.getDate()+1);return d}
+function show(html){$('wxBody').innerHTML=html}
+async function weather(){const t=place('to');const my=++wxSeq;
+ if(!t){fc=null;fcKey='';show('도착지를 입력하면 도착 시각의 날씨가 나옵니다.');return}
+ show('날씨 확인 중…');
+ let g=t.lat?t:null;if(!g){try{g=await geocode(t.name)}catch(e){if(my===wxSeq){show('위치 검색 서버에 연결하지 못했어요. 잠시 후 다시 해 보세요.');$('toInfo').textContent='📍 위치를 찾지 못했어요 — 네이버·카카오는 검색 화면으로 열립니다';}return}
+  refresh();if(!g)$('toInfo').textContent='📍 위치를 찾지 못했어요 — 네이버·카카오는 검색 화면으로 열립니다';}
+ if(my!==wxSeq)return;
+ if(!g){show(`"${esc(t.name)}"의 위치를 찾지 못했어요. 역·동네 이름으로 적거나(예: 왕십리역, 성수동), 자주 가는 곳에 "지금 위치로 저장"해 두면 정확해집니다.`);return}
+ if(!arrTouched){const min=await estimate(g);if(my!==wxSeq)return;
+  $('arr').value=hhmm(new Date(Date.now()+(min??30)*60000));estNote=min==null?'도착 시각을 추정하지 못해 30분 뒤로 두었어요. 직접 고쳐 주세요.':`예상 소요 약 ${min}분 (거리로 추정)`}
+ const key=g.lat.toFixed(3)+','+g.lng.toFixed(3);
+ if(!fc||fcKey!==key||Date.now()-fc.at>1800000){try{const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${g.lat}&longitude=${g.lng}&hourly=temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,wind_speed_10m&wind_speed_unit=ms&timezone=Asia%2FSeoul&forecast_days=3`);const j=await r.json();if(!j.hourly)throw 0;fc={h:j.hourly,at:Date.now()};fcKey=key}
+  catch(e){if(my===wxSeq)show('날씨 서버에 연결하지 못했어요. 잠시 후 다시 해 보세요.');return}}
+ if(my!==wxSeq)return;draw(t.name)}
+function draw(name){if(!fc)return;const d=arrDate();const k=`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`;const i=fc.h.time.indexOf(k);
+ if(i<0){show('그 시각의 예보가 없어요. 3일 안의 시각으로 골라 주세요.');return}
+ const H=fc.h,[ic,tx]=WMO(H.weather_code[i]),pp=H.precipitation_probability[i]??0,pr=H.precipitation[i]??0,tp=Math.round(H.temperature_2m[i]),ap=Math.round(H.apparent_temperature[i]),ws=Math.round(H.wind_speed_10m[i]*10)/10;
+ const adv=[];if(pp>=50||pr>=0.3)adv.push(H.weather_code[i]>=71&&H.weather_code[i]<=86?'❄️ 눈 예보 — 미끄럼 주의':'☂️ 우산 챙기세요');else if(pp>=30)adv.push('🌂 작은 우산이 있으면 좋아요');
+ if(ap<=-5)adv.push('🧣 많이 추워요 — 두껍게 입으세요');else if(ap>=31)adv.push('🥵 더워요 — 물 챙기세요');if(ws>=9)adv.push('💨 바람이 강해요');
+ const day=d.getDate()!==new Date().getDate()?'내일 ':'';
+ show(`<div class="sm">${esc(name)} · ${day}${hhmm(d)} 도착 기준 · ${esc(estNote)}</div>
+ <div class="wxm"><div class="wxi">${ic}</div><div><div class="wxt">${tp}°</div><div class="sm">${tx} · 체감 ${ap}°</div></div></div>
+ <div class="wxg"><div>강수확률 <b>${pp}%</b></div><div>강수량 <b>${pr}mm</b></div><div>바람 <b>${ws}m/s</b></div><div>예보 시각 <b>${pad(d.getHours())}시</b></div></div>
+ ${adv.length?`<div class="adv">${adv.join(' · ')}</div>`:''}`)}
+$('arr').addEventListener('change',()=>{arrTouched=true;estNote='직접 지정한 시각';if(fc)draw(place('to')?.name||'');else wxSoon(100)});
+$('reest').onclick=()=>{arrTouched=false;wxSoon(0)};
+
+/* 방향 지도 */
+const ML='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl';
+let oriDenied=false,map=null,meMk=null,dstMk=null,heading=null,headUp=true,follow=true,mWatch=null,mPos=null,dst=null,rafId=0,mapOpen=false;
+const bearingTo=(a,b)=>{const r=Math.PI/180,y=Math.sin((b.lng-a.lng)*r)*Math.cos(b.lat*r),x=Math.cos(a.lat*r)*Math.sin(b.lat*r)-Math.sin(a.lat*r)*Math.cos(b.lat*r)*Math.cos((b.lng-a.lng)*r);return (Math.atan2(y,x)/r+360)%360};
+const relWord=d=>d<22.5||d>=337.5?'정면':d<67.5?'오른쪽 앞':d<112.5?'오른쪽':d<157.5?'오른쪽 뒤':d<202.5?'뒤쪽':d<247.5?'왼쪽 뒤':d<292.5?'왼쪽':'왼쪽 앞';
+const compWord=d=>['북','북동','동','남동','남','남서','서','북서'][Math.round(d/45)%8];
+const fmtD=m=>m>=1000?(m/1000).toFixed(1)+'km':Math.round(m)+'m';
+function loadML(){if(window.maplibregl)return Promise.resolve(true);return new Promise(res=>{const l=document.createElement('link');l.rel='stylesheet';l.href=ML+'.css';document.head.appendChild(l);
+ const s=document.createElement('script');s.src=ML+'.js';s.onload=()=>res(!!window.maplibregl);s.onerror=()=>res(false);document.head.appendChild(s);setTimeout(()=>res(!!window.maplibregl),15000)})}
+function onOri(e){let h=null;if(typeof e.webkitCompassHeading==='number'&&!isNaN(e.webkitCompassHeading))h=e.webkitCompassHeading;else if(e.absolute&&e.alpha!=null)h=360-e.alpha;if(h==null)return;
+ const so=(screen.orientation&&screen.orientation.angle)||(typeof window.orientation==='number'?window.orientation:0)||0;h=(h+so+360)%360;
+ if(heading==null)heading=h;else{const d=((h-heading+540)%360)-180;heading=(heading+d*0.3+360)%360}tick()}
+function tick(){if(rafId)return;rafId=requestAnimationFrame(()=>{rafId=0;mapUpdate()})}
+function mapUpdate(){if(!mapOpen)return;
+ if(map&&mPos){const c=[mPos.lng,mPos.lat];if(meMk){meMk.setLngLat(c);if(heading!=null)meMk.setRotation(heading)}
+  const o={};if(follow)o.center=c;if(headUp&&heading!=null)o.bearing=heading;else if(!headUp)o.bearing=0;if(Object.keys(o).length)map.jumpTo(o);
+  if(dst&&map.getSource&&map.getSource('line'))map.getSource('line').setData({type:'Feature',geometry:{type:'LineString',coordinates:[c,[dst.lng,dst.lat]]}})}
+ let t='';if(!mPos)t='내 위치를 찾는 중… 위치 권한을 허용해 주세요.';
+ else if(!dst)t=heading==null?'도착지를 입력하면 방향과 거리가 나옵니다.':`지금 ${compWord(heading)}쪽을 보고 있어요. 도착지를 입력하면 방향을 알려드려요.`;
+ else{const m=dist(mPos,dst),b=bearingTo(mPos,dst);t=m<25?'🎯 도착지 근처입니다':heading==null?`도착지는 ${compWord(b)}쪽 ${fmtD(m)} (나침반 없음)`:`도착지: ${relWord((b-heading+360)%360)} ${fmtD(m)}`}
+ if(heading==null&&mPos)t+=oriDenied?' · 방향 접근이 거부됨: 사파리를 완전히 닫고 다시 열어 "허용"을 눌러 주세요':' · 방향 센서를 기다리는 중';$('mapInfo').textContent=t}
+async function setDst(){const t=place('to');dst=null;if(!t)return;dst=t.lat?t:(GC[t.name]||null);if(!dst){try{dst=await geocode(t.name)}catch(e){}}
+ if(map&&dst){if(!dstMk){const el=document.createElement('div');el.className='dst';dstMk=new maplibregl.Marker({element:el})}dstMk.setLngLat([dst.lng,dst.lat]).addTo(map)}else if(dstMk)dstMk.remove();tick()}
+function setMode2(h){headUp=h;follow=true;$('mHead').classList.toggle('on',h);$('mNorth').classList.toggle('on',!h);tick()}
+$('mHead').onclick=()=>setMode2(true);$('mNorth').onclick=()=>setMode2(false);$('mMe').onclick=()=>{follow=true;tick()};
+function closeMap(){mapOpen=false;$('mapWrap').hidden=true;$('mapBtn').textContent='🧭 열기';window.removeEventListener('deviceorientationabsolute',onOri);window.removeEventListener('deviceorientation',onOri);if(mWatch!=null){navigator.geolocation.clearWatch(mWatch);mWatch=null}}
+$('mapBtn').onclick=()=>{if(mapOpen)return closeMap();
+ let perm=Promise.resolve('granted');try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function')perm=DeviceOrientationEvent.requestPermission().catch(()=>'denied')}catch(e){}
+ mapOpen=true;$('mapWrap').hidden=false;$('mapBtn').textContent='닫기';$('mapInfo').textContent='위치와 방향 확인 중…';
+ window.addEventListener('deviceorientationabsolute',onOri);window.addEventListener('deviceorientation',onOri);
+ perm.then(st=>{oriDenied=st!=='granted';tick()});
+ if(navigator.geolocation)mWatch=navigator.geolocation.watchPosition(p=>{mPos={lat:p.coords.latitude,lng:p.coords.longitude};if(map&&!meMk)addMe();tick()},()=>{$('mapInfo').textContent='위치 권한이 꺼져 있어요. 아이폰 설정 → 개인정보 보호 → 위치 서비스 → Safari 웹 사이트를 "앱 사용 중"으로 바꿔 주세요.'},{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+ setDst();
+ if(!map)loadML().then(ok=>{if(!ok){$('map').innerHTML='<p class="sm" style="padding:12px">지도를 불러오지 못했어요. 인터넷 연결을 확인해 주세요. 방향과 거리 안내는 아래에 계속 나옵니다.</p>';return}
+  try{const c=mPos?[mPos.lng,mPos.lat]:[126.978,37.5665];map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:c,zoom:16.5,attributionControl:{compact:true}});
+   map.on('dragstart',()=>{follow=false});map.on('rotatestart',e=>{if(e.originalEvent){headUp=false;$('mHead').classList.remove('on');$('mNorth').classList.remove('on')}});
+   map.on('load',()=>{try{map.getStyle().layers.forEach(l=>{if(l.type==='symbol'&&map.getLayoutProperty(l.id,'text-field')!=null)map.setLayoutProperty(l.id,'text-field',['coalesce',['get','name:ko'],['get','name']])})}catch(e){}
+    try{map.addSource('line',{type:'geojson',data:{type:'FeatureCollection',features:[]}});map.addLayer({id:'line',type:'line',source:'line',paint:{'line-color':'#b3261e','line-width':4,'line-dasharray':[1,1.5]}})}catch(e){}
+    if(mPos&&!meMk)addMe();setDst()})}catch(e){$('map').innerHTML='<p class="sm" style="padding:12px">이 기기에서는 지도를 그릴 수 없어요. 방향과 거리 안내는 아래에 계속 나옵니다.</p>';map=null}});
+ tick()};
+function addMe(){const el=document.createElement('div');el.className='me';el.innerHTML='<b></b><i></i>';meMk=new maplibregl.Marker({element:el,rotationAlignment:'map',pitchAlignment:'map'}).setLngLat([mPos.lng,mPos.lat]).addTo(map)}
+
+const last=LS.get('v3-last',null);if(last){$('to').value=last.to||'';pick.to=last.pick||null}
+renderFavs();refresh();wxSoon(300);
+}
+</script>
+</body>
+</html>
