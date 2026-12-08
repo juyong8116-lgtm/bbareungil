@@ -141,24 +141,24 @@ const enc=encodeURIComponent;
 
 function tags(){$('fromTag').textContent=pick.from?'저장 위치':'';$('toTag').textContent=pick.to?'저장 위치':''}
 function place(side){const v=$(side).value.trim();if(pick[side]&&pick[side].name==v)return pick[side];if(!v)return null;
- const g=(typeof GC!=='undefined')&&GC[v];return g?{name:v,lat:g.lat,lng:g.lng,osm:true,label:g.label||''}:{name:v}}
-function tmapUrl(t){return t&&t.lat?`tmap://route?rGoName=${enc(t.name)}&rGoX=${t.lng}&rGoY=${t.lat}`:'#'}
+ const g=(typeof GC!=='undefined')&&GC[v];return g?{name:v,lat:g.lat,lng:g.lng,osm:g.src!=='kakao',label:g.label||''}:{name:v}}
+function tmapUrl(t){return t&&t.lat&&!t.osm?`tmap://route?rGoName=${enc(t.name)}&rGoX=${t.lng}&rGoY=${t.lat}`:'#'}
 
-function naverUrl(f,t){
- if(t.lat){let u=`nmap://route/${mode}?dlat=${t.lat}&dlng=${t.lng}&dname=${enc(t.name)}`;if(f&&f.lat)u+=`&slat=${f.lat}&slng=${f.lng}&sname=${enc(f.name)}`;return u+`&appname=${enc(APP)}`}
+function naverUrl(f,t){if(f&&f.osm)f=null;
+ if(t.lat&&!t.osm){let u=`nmap://route/${mode}?dlat=${t.lat}&dlng=${t.lng}&dname=${enc(t.name)}`;if(f&&f.lat)u+=`&slat=${f.lat}&slng=${f.lng}&sname=${enc(f.name)}`;return u+`&appname=${enc(APP)}`}
  return `nmap://search?query=${enc(t.name)}&appname=${enc(APP)}`}
-function kakaoUrl(f,t){
+function kakaoUrl(f,t){if(f&&f.osm)f=null;
  const by={public:'PUBLICTRANSIT',car:'CAR',walk:'FOOT'}[mode];
- if(t.lat){let u=`kakaomap://route?ep=${t.lat},${t.lng}&by=${by}`;if(f&&f.lat)u=`kakaomap://route?sp=${f.lat},${f.lng}&ep=${t.lat},${t.lng}&by=${by}`;return u}
+ if(t.lat&&!t.osm){let u=`kakaomap://route?ep=${t.lat},${t.lng}&by=${by}`;if(f&&f.lat)u=`kakaomap://route?sp=${f.lat},${f.lng}&ep=${t.lat},${t.lng}&by=${by}`;return u}
  return `kakaomap://search?q=${enc(t.name)}`}
 function refresh(){
  const t=place('to'),f=place('from');
  $('goNaver').href=t?naverUrl(f,t):'#';$('goKakao').href=t?kakaoUrl(f,t):'#';$('goTmap').href=tmapUrl(t);
  $('tmNote').textContent=mode=='car'?'':'티맵은 자동차 길안내 화면으로 열립니다. 대중교통·도보는 네이버·카카오를 쓰세요.';
- $('toInfo').textContent=!t?'':t.osm?`📍 ${t.label||'위치 찾음'} (자동 검색 — 다르면 목록에서 골라 주세요)`:t.lat?`📍 ${t.label||'저장한 위치'}`:'📍 위치 찾는 중… (입력하면 아래 목록에서 고를 수 있어요)';
+ $('toInfo').textContent=!t?'':t.osm?`📍 대략 위치: ${t.label||'찾음'} — 네이버·카카오 버튼은 앱에서 정확한 장소를 검색해 엽니다. 아래 목록에서 고르면 바로 경로가 열려요.`:t.lat?`📍 ${t.label||'저장한 위치'}`:'📍 위치 찾는 중… (입력하면 아래 목록에서 고를 수 있어요)';
  document.querySelectorAll('.mode').forEach(b=>{b.classList.toggle('on',b.dataset.m==mode);b.setAttribute('aria-selected',String(b.dataset.m==mode))});tags()}
 $('goTmap').addEventListener('click',e=>{const t=place('to');if(!t){e.preventDefault();$('err').textContent='도착지를 입력하세요.';$('to').focus();return}
- if(!t.lat){e.preventDefault();$('err').textContent='티맵은 정확한 위치가 필요해요. 위치를 찾는 중이니 잠시 후 다시 누르거나, 자주 가는 곳에 "지금 위치로 저장"해 두세요.';wxSoon(0);return}
+ if(!t.lat||t.osm){e.preventDefault();$('err').textContent='티맵은 정확한 위치가 필요해요. 도착지를 입력한 뒤 아래 목록에서 장소를 골라 주세요. 목록에 없으면 네이버·카카오 버튼을 쓰세요.';return}
  LS.set('v3-last',{to:$('to').value,pick:pick.to})});
 ['goNaver','goKakao'].forEach(id=>$(id).addEventListener('click',e=>{
  if(!$('to').value.trim()){e.preventDefault();$('err').textContent='도착지를 입력하세요.';$('to').focus();return}
@@ -209,16 +209,16 @@ const dist=(a,b)=>{const r=Math.PI/180,dl=(b.lat-a.lat)*r,dg=(b.lng-a.lng)*r,x=M
 const pad=n=>String(n).padStart(2,'0');const hhmm=d=>pad(d.getHours())+':'+pad(d.getMinutes());
 const WMO=c=>c==0?['☀️','맑음']:c<=1?['🌤️','대체로 맑음']:c<=2?['⛅','구름 조금']:c<=3?['☁️','흐림']:c<=48?['🌫️','안개']:c<=57?['🌦️','이슬비']:c<=67?['🌧️','비']:c<=77?['🌨️','눈']:c<=82?['🌦️','소나기']:c<=86?['🌨️','눈 소나기']:['⛈️','뇌우'];
 function wxSoon(ms){clearTimeout(wxT);wxT=setTimeout(()=>{weather();if(mapOpen)setDst()},ms??1200)}
-const KAKAO_KEY='31802f1257577cacf35fef7598fc25c9';let kSDK=null,kFailAt=0;
+const KAKAO_KEY='31802f1257577cacf35fef7598fc25c9';let kSDK=null,kFailAt=0,kakaoWhy='';
 function loadKakao(){if(window.kakao&&kakao.maps&&kakao.maps.services)return Promise.resolve(true);if(kSDK)return kSDK;if(Date.now()-kFailAt<60000)return Promise.resolve(false);
- kSDK=new Promise(res=>{let done=false;const fin=v=>{if(done)return;done=true;if(!v){kSDK=null;kFailAt=Date.now()}res(v)};
+ kSDK=new Promise(res=>{let done=false;const fin=(v,why)=>{if(done)return;done=true;if(!v){kSDK=null;kFailAt=Date.now();kakaoWhy=why||'연결 실패'}else kakaoWhy='';res(v)};
   const sc=document.createElement('script');sc.src='https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&libraries=services&appkey='+KAKAO_KEY;
-  sc.onload=()=>{try{kakao.maps.load(()=>fin(!!(kakao.maps.services)))}catch(e){fin(false)}};sc.onerror=()=>fin(false);document.head.appendChild(sc);setTimeout(()=>fin(false),7000)});return kSDK}
+  sc.onload=()=>{try{kakao.maps.load(()=>fin(!!(kakao.maps.services),'검색 기능 없음'))}catch(e){fin(false,'키 또는 등록 도메인 거부')}};sc.onerror=()=>fin(false,'키 또는 등록 도메인 거부');document.head.appendChild(sc);setTimeout(()=>fin(false,'응답 없음'),7000)});return kSDK}
 const bias=()=>myPos||{lat:37.5665,lng:126.978};
 async function kakaoList(q){if(!await loadKakao())throw 'kakao';const sv=kakao.maps.services,c=bias();
  const kw=await new Promise(r=>new sv.Places().keywordSearch(q,(d,st)=>r(st===sv.Status.OK?d:st===sv.Status.ERROR?null:[]),{location:new kakao.maps.LatLng(c.lat,c.lng),size:8}));
  const ad=await new Promise(r=>new sv.Geocoder().addressSearch(q,(d,st)=>r(st===sv.Status.OK?d:[])));
- if(kw===null&&!ad.length)throw 'kakao';
+ if(kw===null&&!ad.length){kakaoWhy='검색 거부 — 카카오맵 사용 설정 확인';throw 'kakao'}
  const L=(kw||[]).map(p=>({name:p.place_name,addr:p.road_address_name||p.address_name,lat:+p.y,lng:+p.x}));
  const A=ad.map(a=>({name:a.address_name,addr:'주소',lat:+a.y,lng:+a.x}));
  return /\d/.test(q)&&/(로|길|동|가|리)\s*\d/.test(q)?[...A,...L]:[...L,...A]}
@@ -233,13 +233,13 @@ async function searchList0(q){let fails=0,tries=0;
  for(const v of qs){for(const fn of [photonList,nomiList]){tries++;try{const l=await fn(v);if(l.length)return {list:l,src:'osm'}}catch(e){fails++}}}
  if(fails===tries)throw 'net';return {list:[],src:'none'}}
 async function geocode(name){if(GC[name])return GC[name];const r=await searchList(name);const p=r.list[0];if(!p)return null;
- const g={lat:p.lat,lng:p.lng,label:[p.name,p.addr].filter(Boolean).join(' · ')};GC[name]=g;LS.set('v3-geo',GC);return g}
+ const g={lat:p.lat,lng:p.lng,src:r.src,label:[p.name,p.addr].filter(Boolean).join(' · ')};GC[name]=g;LS.set('v3-geo',GC);return g}
 function hookSug(inp,ul,side){let t=0,seq=0;
  $(inp).addEventListener('input',()=>{clearTimeout(t);const q=$(inp).value.trim();if(q.length<2){$(ul).hidden=true;return}
   t=setTimeout(async()=>{const my=++seq;$(ul).innerHTML='<li class="msg">찾는 중…</li>';$(ul).hidden=false;let r;
    try{r=await searchList(q)}catch(e){if(my===seq)$(ul).innerHTML='<li class="msg">검색 서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.</li>';return}
-   if(my!==seq)return;if(!r.list.length){$(ul).innerHTML='<li class="msg">찾는 곳이 없어요. 역·동네·도로명 주소로 적어 보세요. 네이버·카카오 버튼은 그대로 눌러도 검색됩니다.</li>';return}
-   $(ul).innerHTML=r.list.slice(0,6).map((p,i)=>`<li data-i="${i}"><b>${esc(p.name)}</b><span>${esc(p.addr||'')}</span></li>`).join('')+(r.src==='osm'?'<li class="msg">OpenStreetMap 검색 결과</li>':'');
+   if(my!==seq)return;if(!r.list.length){$(ul).innerHTML=`<li class="msg">목록에 없어요. 네이버·카카오 버튼을 누르면 지도 앱에서 정확히 검색됩니다.${kakaoWhy?' (카카오 검색: '+esc(kakaoWhy)+')':''}</li>`;return}
+   $(ul).innerHTML=r.list.slice(0,6).map((p,i)=>`<li data-i="${i}"><b>${esc(p.name)}</b><span>${esc(p.addr||'')}</span></li>`).join('')+(r.src==='osm'?`<li class="msg">카카오 검색이 안 돼서 OpenStreetMap 결과를 보여드려요${kakaoWhy?' (카카오: '+esc(kakaoWhy)+')':''}. 가게·건물은 네이버·카카오 버튼으로 찾으세요.</li>`:'');
    $(ul).querySelectorAll('li[data-i]').forEach(li=>li.onclick=()=>{const p=r.list[+li.dataset.i];$(inp).value=p.name;pick[side]={name:p.name,lat:p.lat,lng:p.lng,label:[p.name,p.addr].filter(Boolean).join(' · ')};
     $(ul).hidden=true;$('err').textContent='';refresh();if(side==='to'){arrTouched=false;wxSoon(0)}})},450)});
  $(inp).addEventListener('blur',()=>setTimeout(()=>{$(ul).hidden=true},250))}
